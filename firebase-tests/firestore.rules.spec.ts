@@ -9,8 +9,8 @@ import {
 import 'firebase/compat/app';
 import 'firebase/compat/firestore';
 import { collection, doc, getDoc, getDocs, query, where, type Firestore } from 'firebase/firestore';
-import type { Mortgage } from '../src/app/mortgage-calculator';
-import { FirebaseMortgageRepository } from '../src/app/firebase-mortgage-repository';
+import type { Mortgage } from '../src/app/domain/mortgage/mortgage.model';
+import { FirebaseMortgageRepository } from '../src/app/data-access/firebase/firebase-mortgage-repository';
 
 const projectId = 'mortgage-comparison-rules';
 let environment: RulesTestEnvironment;

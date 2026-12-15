@@ -12,6 +12,8 @@ import type { Mortgage } from '../../domain/mortgage/mortgage.model';
 import {
   serializeMortgages,
   STORAGE_KEY,
+  LEGACY_STORAGE_KEY,
+  LEGACY_BACKUP_KEY,
 } from '../../data-access/local-storage/mortgage-storage';
 import {
   FirebaseMortgageSyncService,
@@ -128,6 +130,66 @@ async function waitForReconciliation(workspace: Workspace): Promise<void> {
 }
 
 describe('Workspace account reconciliation', () => {
+  it.each([{ account: [] }, { account: [mortgage('account-only')] }])(
+    'discards guest offers and activates only account data: %j',
+    async ({ account }) => {
+      const { fixture, remote, workspace } = setup(account);
+      await waitForReconciliation(workspace);
+      localStorage.setItem(LEGACY_STORAGE_KEY, 'legacy guest data');
+      localStorage.setItem(LEGACY_BACKUP_KEY, 'guest backup');
+      localStorage.setItem(`${STORAGE_KEY}-backup-123`, 'guest backup');
+
+      workspace.discardGuestOffers();
+
+      expect(workspace.mortgages()).toEqual(account);
+      expect(workspace.accountSyncActive()).toBe(true);
+      expect(workspace.reconciliation()).toBeNull();
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(LEGACY_BACKUP_KEY)).toBeNull();
+      expect(localStorage.getItem(`${STORAGE_KEY}-backup-123`)).toBeNull();
+      expect(remote.saved).toEqual([]);
+      expect(remote.deleted).toEqual([]);
+      expect(remote.watches).toBe(1);
+      if (account.length === 0) {
+        expect(workspace.selectedIds()).toEqual([]);
+        expect(workspace.selectedScenarioId()).toBe('');
+      }
+      fixture.destroy();
+    },
+  );
+
+  it('clears mortgage storage and the visible account on sign-out without removing other settings', async () => {
+    const { fixture, workspace } = setup([mortgage('account-only')]);
+    await waitForReconciliation(workspace);
+    workspace.confirmAccountTransfer();
+    const sync = TestBed.inject(FirebaseMortgageSyncService);
+    await vi.waitFor(() => expect(sync.status().kind).toBe('synced'));
+    localStorage.setItem(`${STORAGE_KEY}:pending:${user.uid}`, 'pending data');
+    localStorage.setItem(`${STORAGE_KEY}:user:other-account`, 'other account data');
+    localStorage.setItem(LEGACY_STORAGE_KEY, 'legacy data');
+    localStorage.setItem(LEGACY_BACKUP_KEY, 'legacy backup');
+    localStorage.setItem(`${STORAGE_KEY}-backup-123`, 'backup');
+    localStorage.setItem('unrelated-preference', 'keep');
+
+    await workspace.signOut();
+    fixture.detectChanges();
+
+    expect(workspace.mortgages()).toEqual([]);
+    expect(workspace.selectedIds()).toEqual([]);
+    expect(workspace.accountSyncActive()).toBe(false);
+    expect(sync.readCache(user.uid)).toBeNull();
+    expect(sync.pendingOperations(user.uid)).toEqual([]);
+    expect(localStorage.getItem(`${STORAGE_KEY}:user:other-account`)).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(LEGACY_BACKUP_KEY)).toBeNull();
+    expect(localStorage.getItem(`${STORAGE_KEY}-backup-123`)).toBeNull();
+    expect(localStorage.getItem('unrelated-preference')).toBe('keep');
+    localStorage.removeItem('unrelated-preference');
+    fixture.destroy();
+  });
+
   it('activates the merged account only after confirmation and preserves guest data', async () => {
     const remoteOnly = mortgage('account-only');
     const remoteShared = mortgage('shared', '2026-01-02T10:00:00.000Z');

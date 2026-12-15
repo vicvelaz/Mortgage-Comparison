@@ -127,6 +127,19 @@ invitado con almacenamiento local v2.
 
 ## 5. Reglas y pruebas
 
+Al iniciar sesión, el aviso de conciliación se superpone a la vista en todos los
+tamaños de pantalla. Puedes combinar las ofertas, decidir más tarde sin modificar
+los datos, o **descartar invitado y usar mi cuenta**. Esta última opción elimina
+las ofertas de invitado y sus copias locales y muestra solo las ofertas de la cuenta,
+también cuando la cuenta está vacía; no transfiere ofertas descartadas.
+
+**Cerrar sesión** detiene la sincronización y elimina del almacenamiento local
+los datos de hipotecas, las copias de seguridad, las cachés de cuentas y las colas
+pendientes. Los cambios que aún no se hayan enviado se pierden al cerrar sesión;
+comprueba la sincronización o exporta los datos antes de hacerlo. Los datos ya
+guardados en la nube no se eliminan. Cancelar el inicio desde la conciliación
+conserva las ofertas de invitado.
+
 Las reglas fuente están en [`../firestore.rules`](../firestore.rules) y la
 configuración del emulador en [`../firebase.json`](../firebase.json). Deniegan por
 defecto y validan cada tipo de documento por separado; solo permiten acceso bajo

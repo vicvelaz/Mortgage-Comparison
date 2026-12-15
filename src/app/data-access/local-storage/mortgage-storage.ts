@@ -30,6 +30,24 @@ export interface LoadResult {
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 
+export function clearMortgageStorage(storage: Storage, includeAccounts = false): void {
+  const keys: string[] = [];
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (
+      key !== null &&
+      (key === STORAGE_KEY ||
+        key === LEGACY_STORAGE_KEY ||
+        key === LEGACY_BACKUP_KEY ||
+        key.startsWith(`${STORAGE_KEY}-backup-`) ||
+        (includeAccounts && key.startsWith(`${STORAGE_KEY}:`)))
+    ) {
+      keys.push(key);
+    }
+  }
+  for (const key of keys) storage.removeItem(key);
+}
+
 interface StoredEnvelope {
   schemaVersion: 1 | 2 | 3;
   mortgages: unknown[];

@@ -398,6 +398,7 @@ export class FirebaseMortgageSyncService {
         } else {
           await this.repository.deleteIfOlder(uid, operation.id, operation.updatedAt);
         }
+        if (this.activeUid !== uid) return;
         const remaining = this.readPending(uid).filter(
           (item) => item.operationId !== operation.operationId,
         );

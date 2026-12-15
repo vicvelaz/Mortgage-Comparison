@@ -57,7 +57,7 @@ El sistema SHALL sincronizar las ofertas v2 autenticadas entre dispositivos, con
 
 ### Requirement: Conciliación al vincular datos locales
 
-El sistema SHALL ofrecer una conciliación de ofertas locales y remotas antes de aplicar cambios que puedan reemplazar datos. En cualquier acceso a una cuenta, si quedan ofertas de invitado en el dispositivo, SHALL solicitar confirmación antes de transferirlas o iniciar una sincronización que pueda sobrescribirlas. Si no quedan ofertas de invitado, SHALL cargar las ofertas de la cuenta normalmente. El sistema SHALL conservar las ofertas locales y no SHALL borrarlas automáticamente.
+El sistema SHALL ofrecer una conciliación de ofertas locales y remotas antes de aplicar cambios que puedan reemplazar datos. En cualquier acceso a una cuenta, si quedan ofertas de invitado en el dispositivo, SHALL solicitar confirmación antes de transferirlas o descartarlas. Si no quedan ofertas de invitado, SHALL cargar las ofertas de la cuenta normalmente. El sistema SHALL conservar las ofertas locales salvo descarte explícito o cierre de sesión.
 
 #### Scenario: Transferir ofertas de invitado al registrarse
 
@@ -73,6 +73,11 @@ El sistema SHALL ofrecer una conciliación de ofertas locales y remotas antes de
 
 - **WHEN** el usuario aplaza la carga o combinación inicial
 - **THEN** las versiones locales y remotas permanecen intactas y no se inicia una sincronización que pueda sobrescribirlas
+
+#### Scenario: Usuario descarta las ofertas de invitado
+
+- **WHEN** el usuario elige descartar el contenido de invitado y usar su cuenta
+- **THEN** se eliminan las ofertas de invitado y sus copias locales, no se transfieren a la nube y se muestran únicamente las ofertas de la cuenta, incluso si está vacía
 
 #### Scenario: Acceso posterior a una cuenta vinculada
 
@@ -133,9 +138,9 @@ El sistema SHALL mostrar el estado de sincronización y los cambios pendientes e
 
 ### Requirement: Cierre de sesión seguro
 
-El sistema SHALL dejar de acceder a la cuenta al cerrar sesión y conservar los datos locales del dispositivo.
+El sistema SHALL dejar de acceder a la cuenta al cerrar sesión y eliminar los datos locales de hipotecas, incluidas las copias de seguridad, las cachés de cuentas y las operaciones pendientes. No SHALL eliminar datos remotos ni preferencias ajenas a las hipotecas.
 
 #### Scenario: Cerrar sesión
 
 - **WHEN** el usuario cierra sesión
-- **THEN** la aplicación detiene las operaciones de nube para esa cuenta y mantiene disponibles sus datos locales sin borrarlos
+- **THEN** la aplicación detiene la sincronización, limpia la vista y elimina los datos locales de hipotecas; una operación en curso no vuelve a crear la cola local al finalizar

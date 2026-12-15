@@ -46,6 +46,7 @@ import { AmortizationScheduleComponent } from '../mortgages/amortization/amortiz
 import { ChartViewportComponent } from '../../shared/chart-viewport/chart-viewport';
 import {
   STORAGE_KEY,
+  clearMortgageStorage,
   loadMortgages,
   parseMortgageFile,
   serializeMortgages,
@@ -380,11 +381,32 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   async signOut(): Promise<void> {
+    this.accountTransition += 1;
     this.cloudSync.stop();
     this.activeAccountUid = null;
     this.accountSyncActive.set(false);
     this.reconciliation.set(null);
+    this.deferredAccountUid = null;
+    this.showMortgages([]);
+    this.draft = emptyMortgage();
+    this.editingId.set(null);
+    this.contractedMortgageId.set(null);
+    this.contractedDialog.set(null);
+    this.refreshCharts();
+    let cleanupError: unknown;
+    try {
+      clearMortgageStorage(localStorage, true);
+    } catch (error) {
+      cleanupError = error;
+    }
     await this.firebaseAuth.signOut();
+    this.status.set(
+      cleanupError
+        ? `No se pudieron eliminar los datos locales. ${readableError(cleanupError)}`
+        : this.authentication().kind === 'guest'
+          ? 'Sesión cerrada. Se han eliminado los datos locales de hipotecas.'
+          : 'No se pudo cerrar la sesión. Inténtalo de nuevo.',
+    );
   }
 
   retryAccountSync(): void {
@@ -409,9 +431,31 @@ export class Workspace implements AfterViewInit, OnDestroy {
     this.status.set('La conciliación se aplazó. Tus ofertas invitadas no se han modificado.');
   }
 
+  discardGuestOffers(): void {
+    const reconciliation = this.reconciliation();
+    if (!reconciliation) return;
+    try {
+      clearMortgageStorage(localStorage);
+    } catch (error) {
+      this.status.set(`No se pudieron descartar las ofertas de invitado. ${readableError(error)}`);
+      return;
+    }
+    this.draft = emptyMortgage();
+    this.editingId.set(null);
+    this.contractedMortgageId.set(null);
+    this.contractedDialog.set(null);
+    this.activateAccount(reconciliation.uid, reconciliation.account, []);
+    this.refreshCharts();
+    if (this.accountSyncActive()) {
+      this.status.set('Ofertas de invitado descartadas. Se muestran solo los datos de tu cuenta.');
+    }
+  }
+
   cancelAccountTransfer(): void {
+    this.accountTransition += 1;
+    this.reconciliation.set(null);
     this.status.set('Inicio cancelado. Sigues como invitado y tus ofertas locales se conservan.');
-    void this.signOut();
+    void this.firebaseAuth.signOut();
   }
 
   continueAsGuest(): void {

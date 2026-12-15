@@ -96,6 +96,27 @@ function mortgage(id: string, updatedAt = '2026-01-01T10:00:00.000Z'): Mortgage 
 }
 
 describe('FirebaseMortgageSyncService', () => {
+  it('does not recreate a cleared queue when an in-flight write finishes after sign-out', async () => {
+    const storage = new MemoryStorage();
+    const remote = new FakeMortgageRemoteStore();
+    let finishWrite!: (saved: boolean) => void;
+    remote.saveIfNewer = vi.fn(
+      () => new Promise<boolean>((resolve) => { finishWrite = resolve; }),
+    );
+    const service = new FirebaseMortgageSyncService(remote, storage as unknown as Storage);
+    service.activate('uid', [mortgage('guest')], [mortgage('guest')], () => undefined);
+    expect(remote.saveIfNewer).toHaveBeenCalledOnce();
+
+    service.stop();
+    for (const [key] of storage.entries()) storage.removeItem(key);
+    finishWrite(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(storage.entries()).toEqual([]);
+    expect(service.status().kind).toBe('idle');
+  });
+
   it('merges by ID, selects the newer timestamp, and prefers remote on ties', () => {
     const local = [mortgage('local'), mortgage('same', '2026-01-01T10:00:00.000Z')];
     const remote = [

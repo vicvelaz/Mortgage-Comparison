@@ -2101,6 +2101,7 @@ summary:focus-visible,
   .topbar {
     padding-inline: 10px;
   }
+}
 
   .account-label,
   .cloud-status {
@@ -2139,6 +2140,8 @@ summary:focus-visible,
   }
   .sync-dialog {
     width: min(100%, 520px);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
     padding: 30px;
     color: var(--ink);
     background: var(--surface);
@@ -2194,6 +2197,7 @@ summary:focus-visible,
       padding: 22px;
     }
   }
+@media (max-width: 430px) {
   .top-actions .button {
     padding-inline: 8px;
     font-size: 9px;

@@ -1100,15 +1100,18 @@
         la versión más reciente; en caso de empate, prevalece la de la cuenta.
       </p>
       <p class="sync-dialog-note">
-        Tus ofertas de invitado permanecerán guardadas en este dispositivo. No se modificará nada en
-        la nube hasta que confirmes.
+        Puedes combinar las ofertas o descartar las de invitado y usar solo tu cuenta.
+        Aplazar conserva los datos sin enviarlos a la nube.
       </p>
       <div class="sync-dialog-actions">
         <button class="button button-primary" type="button" (click)="confirmAccountTransfer()">
           Combinar y sincronizar
         </button>
         <button class="button button-outline" type="button" (click)="deferAccountTransfer()">
-          Ahora no
+          Decidir más tarde
+        </button>
+        <button class="button button-outline" type="button" (click)="discardGuestOffers()">
+          Descartar invitado y usar mi cuenta
         </button>
         <button class="text-link" type="button" (click)="cancelAccountTransfer()">
           Cancelar inicio y continuar como invitado

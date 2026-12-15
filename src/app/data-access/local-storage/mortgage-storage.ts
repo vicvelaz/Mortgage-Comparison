@@ -3,11 +3,14 @@ import type {
   Amortization,
   AmortizationMode,
   Bonus,
+  BonusInterval,
   CancellationFees,
+  ContractedTracking,
   FeeTier,
   Mortgage,
   MonthlyBudget,
   Scenario,
+  VerifiedAmortization,
 } from '../../domain/mortgage/mortgage.model';
 import {
   validateCancellationFees,
@@ -28,7 +31,7 @@ export interface LoadResult {
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 
 interface StoredEnvelope {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   mortgages: unknown[];
 }
 
@@ -49,7 +52,7 @@ interface StoredMortgagesResult {
 }
 
 export function serializeMortgages(mortgages: Mortgage[]): string {
-  return JSON.stringify({ schemaVersion: 2, mortgages }, null, 2);
+  return JSON.stringify({ schemaVersion: 3, mortgages }, null, 2);
 }
 
 export function parseMortgageFile(text: string): ParseResult<Mortgage[]> {
@@ -198,7 +201,7 @@ function parseEnvelope(text: string): ParseResult<StoredEnvelope> {
   }
   const declaredVersion = content['schemaVersion'];
   const schemaVersion = declaredVersion === undefined ? 1 : declaredVersion;
-  if (schemaVersion !== 1 && schemaVersion !== 2) {
+  if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3) {
     return { ok: false, error: 'La versión del esquema no es compatible.' };
   }
   return { ok: true, value: { schemaVersion, mortgages: content['mortgages'] } };
@@ -207,7 +210,7 @@ function parseEnvelope(text: string): ParseResult<StoredEnvelope> {
 function parseMortgage(
   value: unknown,
   position: number,
-  schemaVersion: 1 | 2,
+  schemaVersion: 1 | 2 | 3,
   now: number = Date.now(),
 ): ParseResult<Mortgage> {
   if (!isRecord(value) || typeof value['id'] !== 'string' || value['id'].trim() === '') {
@@ -268,6 +271,12 @@ function parseMortgage(
 
   const cancellationFees = parseCancellationFees(value['cancellationFees']);
   if (!cancellationFees.ok) return invalid(cancellationFees.error);
+  let contractedTracking: ContractedTracking | undefined;
+  if (value['contractedTracking'] !== undefined) {
+    const parsedTracking = parseContractedTracking(value['contractedTracking']);
+    if (!parsedTracking.ok) return invalid(parsedTracking.error);
+    contractedTracking = parsedTracking.value;
+  }
   const candidate: Mortgage = {
     id: value['id'],
     name: value['name'],
@@ -278,6 +287,7 @@ function parseMortgage(
     rateType: value['rateType'],
     cancellationFees: cancellationFees.value,
     ...(typeof value['startDate'] === 'string' ? { startDate: value['startDate'] } : {}),
+    ...(contractedTracking ? { contractedTracking } : {}),
     scenarios,
     updatedAt:
       typeof value['updatedAt'] === 'string' ? value['updatedAt'] : new Date(now).toISOString(),
@@ -285,6 +295,45 @@ function parseMortgage(
   if (schemaVersion === 1) repairLegacyAmortizations(candidate);
   const error = validateMortgage(candidate);
   return error ? invalid(error) : { ok: true, value: candidate };
+}
+
+function parseContractedTracking(value: unknown): ParseResult<ContractedTracking> {
+  if (
+    !isRecord(value) ||
+    typeof value['scenarioId'] !== 'string' ||
+    typeof value['signingDate'] !== 'string' ||
+    typeof value['firstPaymentDate'] !== 'string' ||
+    !Array.isArray(value['verifiedAmortizations'])
+  ) {
+    return { ok: false, error: 'el seguimiento contratado no tiene el formato esperado.' };
+  }
+  const verifiedAmortizations: VerifiedAmortization[] = [];
+  for (const occurrence of value['verifiedAmortizations']) {
+    if (
+      !isRecord(occurrence) ||
+      typeof occurrence['amortizationId'] !== 'string' ||
+      typeof occurrence['month'] !== 'number' ||
+      typeof occurrence['amount'] !== 'number' ||
+      (occurrence['status'] !== 'verified' && occurrence['status'] !== 'pending')
+    ) {
+      return { ok: false, error: 'una verificación de amortización no tiene el formato esperado.' };
+    }
+    verifiedAmortizations.push({
+      amortizationId: occurrence['amortizationId'],
+      month: occurrence['month'],
+      amount: occurrence['amount'],
+      status: occurrence['status'],
+    });
+  }
+  return {
+    ok: true,
+    value: {
+      scenarioId: value['scenarioId'],
+      signingDate: value['signingDate'],
+      firstPaymentDate: value['firstPaymentDate'],
+      verifiedAmortizations,
+    },
+  };
 }
 
 function repairLegacyAmortizations(mortgage: Mortgage): void {
@@ -458,12 +507,36 @@ function parseScenario(
         typeof item['startMonth'] !== 'number') ||
       (item['endMonth'] !== undefined &&
         item['endMonth'] !== null &&
-        typeof item['endMonth'] !== 'number')
+        typeof item['endMonth'] !== 'number') ||
+      (item['intervals'] !== undefined && !Array.isArray(item['intervals'])) ||
+      (item['prorateCost'] !== undefined && typeof item['prorateCost'] !== 'boolean')
     ) {
       return {
         ok: false,
         error: `Oferta inválida «${mortgageName}»: una bonificación no tiene el formato esperado.`,
       };
+    }
+    let intervals: BonusInterval[] | undefined;
+    if (Array.isArray(item['intervals'])) {
+      intervals = [];
+      for (const interval of item['intervals']) {
+        if (
+          !isRecord(interval) ||
+          typeof interval['startMonth'] !== 'number' ||
+          (interval['endMonth'] !== undefined &&
+            interval['endMonth'] !== null &&
+            typeof interval['endMonth'] !== 'number')
+        ) {
+          return {
+            ok: false,
+            error: `Oferta inválida «${mortgageName}»: un intervalo de bonificación no tiene el formato esperado.`,
+          };
+        }
+        intervals.push({
+          startMonth: interval['startMonth'],
+          ...(typeof interval['endMonth'] === 'number' ? { endMonth: interval['endMonth'] } : {}),
+        });
+      }
     }
     bonuses.push({
       id: item['id'],
@@ -471,6 +544,8 @@ function parseScenario(
       active: item['active'],
       interestReduction: item['interestReduction'],
       annualCost: item['annualCost'],
+      ...(intervals ? { intervals } : {}),
+      ...(typeof item['prorateCost'] === 'boolean' ? { prorateCost: item['prorateCost'] } : {}),
       ...(typeof item['startMonth'] === 'number' ? { startMonth: item['startMonth'] } : {}),
       ...(typeof item['endMonth'] === 'number' ? { endMonth: item['endMonth'] } : {}),
     });
@@ -484,7 +559,13 @@ function parseScenario(
       (item['type'] !== 'single' && item['type'] !== 'recurring') ||
       typeof item['amount'] !== 'number' ||
       typeof item['month'] !== 'number' ||
-      (item['frequencyMonths'] !== undefined && typeof item['frequencyMonths'] !== 'number')
+      (item['frequencyMonths'] !== undefined && typeof item['frequencyMonths'] !== 'number') ||
+      (item['endMonth'] !== undefined &&
+        item['endMonth'] !== null &&
+        typeof item['endMonth'] !== 'number') ||
+      (item['calculationMode'] !== undefined &&
+        item['calculationMode'] !== 'fixed' &&
+        item['calculationMode'] !== 'effort')
     ) {
       return {
         ok: false,
@@ -504,6 +585,10 @@ function parseScenario(
       month: item['month'],
       ...(typeof item['frequencyMonths'] === 'number'
         ? { frequencyMonths: item['frequencyMonths'] }
+        : {}),
+      ...(typeof item['endMonth'] === 'number' ? { endMonth: item['endMonth'] } : {}),
+      ...(item['calculationMode'] === 'fixed' || item['calculationMode'] === 'effort'
+        ? { calculationMode: item['calculationMode'] }
         : {}),
     });
   }

@@ -12,6 +12,7 @@ export const routes: Routes = [
 			{ path: 'dashboard', children: [] },
 			{ path: 'mortgages', children: [] },
 			{ path: 'comparison', children: [] },
+			{ path: 'contracted', children: [] },
 			{ path: '**', redirectTo: 'dashboard' },
 		],
 	},

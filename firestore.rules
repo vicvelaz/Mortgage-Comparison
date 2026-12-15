@@ -18,6 +18,31 @@ service cloud.firestore {
       return existsAfter(rootPath) && getAfter(rootPath).data.generation == generation;
     }
 
+    function validContractedTracking(data, trackingId) {
+      return data is map
+        && data.keys().hasAll(['generation', 'scenarioId', 'signingDate', 'firstPaymentDate'])
+        && data.keys().hasOnly(['generation', 'scenarioId', 'signingDate', 'firstPaymentDate'])
+        && validText(data.generation, 128)
+        && data.generation == trackingId
+        && validText(data.scenarioId, 128)
+        && validText(data.signingDate, 10)
+        && validText(data.firstPaymentDate, 10)
+        && data.firstPaymentDate >= data.signingDate;
+    }
+
+    function validVerifiedAmortizations(data, generation, amortizationId) {
+      return data is map
+        && data.keys().hasAll(['generation', 'amortizationId', 'occurrences'])
+        && data.keys().hasOnly(['generation', 'amortizationId', 'occurrences'])
+        && validText(data.generation, 128)
+        && data.generation == generation
+        && validText(data.amortizationId, 128)
+        && data.amortizationId == amortizationId
+        && data.occurrences is list
+        && data.occurrences.size() > 0
+        && data.occurrences.size() <= 600;
+    }
+
     function validRoot(data, mortgageId) {
       return data is map
         && data.keys().hasAll([
@@ -72,7 +97,8 @@ service cloud.firestore {
       return data is map
         && data.keys().hasAll(['id', 'generation', 'index', 'name', 'active', 'interestReduction', 'annualCost'])
         && data.keys().hasOnly([
-          'id', 'generation', 'index', 'name', 'active', 'interestReduction', 'annualCost', 'startMonth', 'endMonth'
+          'id', 'generation', 'index', 'name', 'active', 'interestReduction', 'annualCost',
+          'startMonth', 'endMonth', 'intervals', 'prorateCost'
         ])
         && validText(data.id, 128)
         && validText(data.generation, 128)
@@ -88,7 +114,9 @@ service cloud.firestore {
         && (!('startMonth' in data) || validPositiveInteger(data.startMonth))
         && (!('endMonth' in data)
           || (validPositiveInteger(data.endMonth)
-            && data.endMonth >= (('startMonth' in data) ? data.startMonth : 1)));
+            && data.endMonth >= (('startMonth' in data) ? data.startMonth : 1)))
+        && (!('intervals' in data) || (data.intervals is list && data.intervals.size() > 0))
+        && (!('prorateCost' in data) || data.prorateCost is bool);
     }
 
     function validAmortization(data) {
@@ -114,6 +142,14 @@ service cloud.firestore {
         && data.month <= 600
         && (!('frequencyMonths' in data)
           || (validPositiveInteger(data.frequencyMonths) && data.frequencyMonths <= 600))
+        && (!('endMonth' in data)
+          || (data.type == 'recurring'
+            && validPositiveInteger(data.endMonth)
+            && data.endMonth >= data.month
+            && data.endMonth <= 600))
+        && (!('calculationMode' in data)
+          || (data.type == 'recurring'
+            && (data.calculationMode == 'fixed' || data.calculationMode == 'effort')))
         && (data.type != 'recurring' || 'frequencyMonths' in data);
     }
 
@@ -158,6 +194,27 @@ service cloud.firestore {
           allow create, update: if owns(uid)
             && validAmortization(request.resource.data)
             && activeGenerationAfter(uid, mortgageId, request.resource.data.generation);
+          allow delete: if owns(uid);
+        }
+      }
+
+      match /contractedTracking/{trackingId} {
+        allow get, list: if owns(uid);
+        allow create, update: if owns(uid)
+          && validContractedTracking(request.resource.data, trackingId)
+          && activeGenerationAfter(uid, mortgageId, request.resource.data.generation);
+        allow delete: if owns(uid);
+
+        match /verifiedAmortizations/{amortizationId} {
+          allow get, list: if owns(uid);
+          allow create, update: if owns(uid)
+            && validVerifiedAmortizations(
+              request.resource.data,
+              trackingId,
+              request.resource.data.amortizationId
+            )
+            && amortizationId == trackingId + '__' + request.resource.data.amortizationId
+            && activeGenerationAfter(uid, mortgageId, trackingId);
           allow delete: if owns(uid);
         }
       }

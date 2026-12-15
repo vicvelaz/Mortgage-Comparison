@@ -30,9 +30,8 @@ El comparador permite simular ofertas, pero no distingue las condiciones contrat
 - Almacenamiento local, importación/exportación y sincronización de datos y reglas de la cuenta.
 - Navegación del espacio de trabajo, accesibilidad y pruebas de regresión de cálculo.
 
-## Open Questions
+## Questions Resolved
 
-- Determinar qué campos contractuales concretos quedan bloqueados y cómo se elige el escenario contratado.
-- Concretar cómo se conservan y presentan los importes verificados que pasan a estar pendientes tras corregir un mes anterior.
-- Precisar la correspondencia entre fecha de firma y primer mes, y el tratamiento de los intervalos de bonificación y costes no prorrateados.
-- Resolver la interacción entre varias amortizaciones y cantidades mensuales dedicadas en el mismo mes sin duplicar esfuerzo ni exceder el límite acordado.
+The decisions on locked contract fields, scenario selection, verification status,
+date handling, bonus costs, and amortization effort are documented in `design.md`
+and the capability specifications.

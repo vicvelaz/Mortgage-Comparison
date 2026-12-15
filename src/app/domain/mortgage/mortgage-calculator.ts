@@ -3,6 +3,7 @@ import type {
   Amortization,
   AmortizationEvent,
   AmortizationRow,
+  VerifiedAmortization,
   Mortgage,
   MortgageResult,
   Scenario,
@@ -21,13 +22,20 @@ function monthlyPayment(capital: number, monthlyRate: number, months: number): n
 function bonusForMonth(scenario: Scenario, month: number) {
   return scenario.bonuses.reduce(
     (result, bonus) => {
-      const inPeriod = month >= (bonus.startMonth ?? 1) && month <= (bonus.endMonth ?? Infinity);
+      const intervals = bonus.intervals ?? [
+        { startMonth: bonus.startMonth ?? 1, endMonth: bonus.endMonth },
+      ];
+      const inPeriod = intervals.some(
+        (interval) =>
+          month >= interval.startMonth && month <= (interval.endMonth ?? Infinity),
+      );
       if (!bonus.active || !inPeriod) return result;
       result.reduction += bonus.interestReduction;
-      result.cost += bonus.annualCost / 12;
+      if (bonus.prorateCost === false) result.totalOnlyCost += bonus.annualCost / 12;
+      else result.monthlyCost += bonus.annualCost / 12;
       return result;
     },
-    { reduction: 0, cost: 0 },
+    { reduction: 0, monthlyCost: 0, totalOnlyCost: 0 },
   );
 }
 
@@ -44,6 +52,7 @@ function amortizationsForMonth(
       item.type === 'single'
         ? month === item.month
         : month >= item.month &&
+            month <= (item.endMonth ?? Infinity) &&
           item.frequencyMonths !== undefined &&
           item.frequencyMonths > 0 &&
           (month - item.month) % item.frequencyMonths === 0;
@@ -67,6 +76,34 @@ function fromCents(value: number): number {
 
 function roundCents(value: number): number {
   return fromCents(toCents(value));
+}
+
+function effortAmount(
+  target: number,
+  ordinaryPayment: number,
+  remaining: number,
+  partialFeePercent: number,
+  totalFeePercent: number,
+): number {
+  const availableCents = toCents(target) - toCents(ordinaryPayment);
+  const balanceCents = toCents(remaining);
+  if (availableCents <= 0 || balanceCents <= 0) return 0;
+
+  const totalFeeCents = roundHalfUpCents((balanceCents * totalFeePercent) / 100);
+  if (balanceCents + totalFeeCents <= availableCents) return fromCents(balanceCents);
+
+  let principalCents = Math.min(
+    balanceCents - 1,
+    Math.floor(availableCents / (1 + partialFeePercent / 100)),
+  );
+  while (
+    principalCents > 0 &&
+    principalCents + roundHalfUpCents((principalCents * partialFeePercent) / 100) >
+      availableCents
+  ) {
+    principalCents -= 1;
+  }
+  return fromCents(Math.max(0, principalCents));
 }
 
 function monthsToPayOff(balance: number, monthlyRate: number, payment: number): number {
@@ -97,6 +134,7 @@ function calculateSchedule(
   includeAmortizations: boolean,
   maxMonth: number = mortgage.years * 12,
   excludedAmortizationId?: string,
+  verifiedAmortizations: readonly VerifiedAmortization[] = [],
 ): ScheduleResult {
   const plannedMonths = mortgage.years * 12;
   if (!Number.isInteger(plannedMonths) || plannedMonths < 1) {
@@ -105,6 +143,7 @@ function calculateSchedule(
   let remaining = Math.max(0, mortgage.amount);
   let totalInterest = 0;
   let bonusCost = 0;
+  let totalOnlyBonusCost = 0;
   let amortizationFees = 0;
   let cumulativePrincipal = 0;
   let fixedPayment: number | null = null;
@@ -117,9 +156,14 @@ function calculateSchedule(
   let monthlyBudgetApplied = false;
   const cashFlows: number[] = [];
   const rows: AmortizationRow[] = [];
+  const verifiedAmounts = new Map(
+    verifiedAmortizations
+      .filter((item) => item.status === 'verified')
+      .map((item) => [occurrenceKey(item.amortizationId, item.month), item.amount]),
+  );
 
   for (let month = 1; month <= Math.min(plannedMonths, maxMonth) && remaining > 0; month += 1) {
-    const { reduction, cost } = bonusForMonth(scenario, month);
+    const { reduction, monthlyCost, totalOnlyCost } = bonusForMonth(scenario, month);
     if (reduction > mortgage.interestRate) rateCapped = true;
     const annualRate = Math.max(0, mortgage.interestRate - reduction);
     const monthlyRate = annualRate / 100 / 12;
@@ -179,7 +223,22 @@ function calculateSchedule(
     let fee = 0;
     let termEventApplied = false;
     for (const item of monthAmortizations) {
-      const requestedCents = toCents(item.amount);
+      const verifiedKey = occurrenceKey(item.id, month);
+      const isVerified =
+        item.type === 'recurring' && verifiedAmounts.has(verifiedKey);
+      const requestedAmount =
+        isVerified
+          ? verifiedAmounts.get(verifiedKey)!
+          : item.type === 'recurring' && item.calculationMode === 'effort'
+            ? effortAmount(
+                item.amount,
+                interest + scheduledPrincipal,
+                remaining,
+                feePercent(mortgage, month, false),
+                feePercent(mortgage, month, true),
+              )
+            : item.amount;
+      const requestedCents = toCents(requestedAmount);
       const balanceCents = toCents(remaining);
       if (requestedCents <= 0 || balanceCents <= 0) continue;
       const totalCancellation = requestedCents >= balanceCents;
@@ -198,6 +257,7 @@ function calculateSchedule(
         amount,
         fee: eventFee,
         totalCancellation,
+        ...(isVerified ? { verified: true } : {}),
       });
       if (totalCancellation) {
         totalCancellationMonth ??= month;
@@ -223,10 +283,11 @@ function calculateSchedule(
       monthlyBudgetCancellationMonth ??= month;
     }
     totalInterest += interest;
-    bonusCost += cost;
+    bonusCost += monthlyCost + totalOnlyCost;
+    totalOnlyBonusCost += totalOnlyCost;
     amortizationFees += fee;
     cumulativePrincipal += scheduledPrincipal + extraPayment;
-    cashFlows.push(interest + scheduledPrincipal + extraPayment + cost + fee);
+    cashFlows.push(interest + scheduledPrincipal + extraPayment + monthlyCost + fee);
 
     rows.push({
       month,
@@ -235,6 +296,7 @@ function calculateSchedule(
       principal: scheduledPrincipal,
       extraPayment,
       fee,
+      bonusCost: monthlyCost,
       amortizationEvents,
       remainingCapital: remaining,
       cumulativeInterest: totalInterest,
@@ -247,6 +309,7 @@ function calculateSchedule(
     firstPayment: rows[0]?.payment ?? 0,
     totalInterest,
     bonusCost,
+    totalOnlyBonusCost,
     amortizationFees,
     totalCost: mortgage.amount - remaining + totalInterest + bonusCost + amortizationFees,
     remainingCapital: remaining,
@@ -259,8 +322,35 @@ function calculateSchedule(
 }
 
 export function calculateMortgage(mortgage: Mortgage, scenario: Scenario): MortgageResult {
+  return calculateMortgageWithVerifiedAmortizations(mortgage, scenario, []);
+}
+
+export function calculateContractedMortgage(
+  mortgage: Mortgage,
+  scenario: Scenario,
+): MortgageResult {
+  const tracking = mortgage.contractedTracking;
+  return calculateMortgageWithVerifiedAmortizations(
+    mortgage,
+    scenario,
+    tracking?.scenarioId === scenario.id ? tracking.verifiedAmortizations : [],
+  );
+}
+
+function calculateMortgageWithVerifiedAmortizations(
+  mortgage: Mortgage,
+  scenario: Scenario,
+  verifiedAmortizations: readonly VerifiedAmortization[],
+): MortgageResult {
   if (!isCalculable(mortgage)) return emptyResult();
-  const { cashFlows, ...result } = calculateSchedule(mortgage, scenario, true);
+  const { cashFlows, ...result } = calculateSchedule(
+    mortgage,
+    scenario,
+    true,
+    mortgage.years * 12,
+    undefined,
+    verifiedAmortizations,
+  );
   const withoutAmortizations = calculateSchedule(mortgage, scenario, false);
   if (
     !isFiniteResult(result) ||
@@ -295,6 +385,9 @@ export function calculateMortgage(mortgage: Mortgage, scenario: Scenario): Mortg
         })),
       },
       true,
+      mortgage.years * 12,
+      undefined,
+      verifiedAmortizations,
     );
     const marginalSavings =
       Math.round(Math.max(0, previousInterest - partialScenario.totalInterest) * 100) / 100;
@@ -313,6 +406,10 @@ export function calculateMortgage(mortgage: Mortgage, scenario: Scenario): Mortg
     amortizationInterestSavings,
     annualPercentageRate: annualPercentageRate(mortgage.amount, cashFlows),
   };
+}
+
+function occurrenceKey(amortizationId: string, month: number): string {
+  return JSON.stringify([amortizationId, month]);
 }
 
 export function maxAmortizableAt(
@@ -381,6 +478,7 @@ function emptyResult(): MortgageResult {
     firstPayment: 0,
     totalInterest: 0,
     bonusCost: 0,
+    totalOnlyBonusCost: 0,
     amortizationFees: 0,
     totalCost: 0,
     remainingCapital: 0,

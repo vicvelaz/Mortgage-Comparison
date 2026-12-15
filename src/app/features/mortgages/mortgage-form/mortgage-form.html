@@ -27,6 +27,7 @@
           min="0"
           step="0.01"
           [(ngModel)]="draft.interestRate"
+          [attr.disabled]="draft.contractedTracking ? '' : null"
           required
       /></label>
       <label class="field"
@@ -38,6 +39,7 @@
             min="1"
             step="1000"
             [(ngModel)]="draft.amount"
+            [attr.disabled]="draft.contractedTracking ? '' : null"
             required
           /><span>€</span>
         </div></label
@@ -52,13 +54,18 @@
             max="50"
             step="1"
             [(ngModel)]="draft.years"
+            [attr.disabled]="draft.contractedTracking ? '' : null"
             required
           /><span>años</span>
         </div></label
       >
       <label class="field"
         ><span>Modalidad</span
-        ><select name="rateType" [(ngModel)]="draft.rateType">
+        ><select
+          name="rateType"
+          [(ngModel)]="draft.rateType"
+          [attr.disabled]="draft.contractedTracking ? '' : null"
+        >
           <option value="fixed">Tipo fijo</option>
           <option value="variable">Tipo variable</option>
         </select></label
@@ -79,6 +86,68 @@
         <span>i</span>
         <p>Las bonificaciones superan el tipo de interés; el tipo efectivo se limita a 0 %.</p>
       </div>
+    }
+  </details>
+  <details class="editor-section" open>
+    <summary class="subsection-heading">
+      <div>
+        <p class="eyebrow">SEGUIMIENTO</p>
+        <h3>Hipoteca contratada</h3>
+      </div>
+      @if (draft.contractedTracking) {
+        <span>Activa</span>
+      }
+    </summary>
+    @if (draft.contractedTracking; as tracking) {
+      <p class="field-hint">
+        Escenario contratado: <strong>{{ contractedScenarioName() }}</strong>. Las condiciones
+        contractuales están bloqueadas; duplica la oferta para crear una variante editable.
+      </p>
+      <div class="inline-form">
+        <label class="field"
+          ><span>Fecha de firma</span
+          ><input type="date" [value]="tracking.signingDate" disabled
+        /></label>
+        <label class="field"
+          ><span>Fecha de la primera cuota</span
+          ><input type="date" [value]="tracking.firstPaymentDate" disabled
+        /></label>
+      </div>
+    } @else {
+      <div class="form-grid">
+        <label class="field">
+          <span>Escenario contratado</span>
+          <select name="contractScenarioId" [(ngModel)]="contractScenarioIdDraft">
+            @for (option of draft.scenarios; track option.id) {
+              <option [value]="option.id">{{ option.name }}</option>
+            }
+          </select>
+        </label>
+        <label class="field"
+          ><span>Fecha de firma</span
+          ><input
+            name="contractSigningDate"
+            type="date"
+            [(ngModel)]="contractDatesDraft.signingDate"
+        /></label>
+        <label class="field"
+          ><span>Fecha de la primera cuota</span
+          ><input
+            name="contractFirstPaymentDate"
+            type="date"
+            [(ngModel)]="contractDatesDraft.firstPaymentDate"
+        /></label>
+      </div>
+      <button
+        class="icon-button"
+        type="button"
+        (click)="markScenarioAsContracted()"
+        aria-label="Marcar como hipoteca contratada"
+        title="Marcar como hipoteca contratada"
+      >
+        <mat-icon>task_alt</mat-icon>
+        Marcar como contratada
+      </button>
     }
   </details>
   <details class="editor-section">
@@ -174,6 +243,7 @@
               type="button"
               class="icon-button remove-button"
               (click)="removeFeeTier('partial', $index)"
+              [attr.disabled]="draft.contractedTracking ? '' : null"
               aria-label="Eliminar tramo parcial"
               title="Eliminar tramo parcial"
             >
@@ -193,6 +263,7 @@
               type="button"
               class="icon-button remove-button"
               (click)="removeFeeTier('total', $index)"
+              [attr.disabled]="draft.contractedTracking ? '' : null"
               aria-label="Eliminar tramo total"
               title="Eliminar tramo total"
             >
@@ -207,14 +278,23 @@
     <div class="inline-form fee-form">
       <label class="field"
         ><span>Tipo de comisión</span
-        ><select name="feeType" [(ngModel)]="feeDraft.type">
+        ><select
+          name="feeType"
+          [(ngModel)]="feeDraft.type"
+          [attr.disabled]="draft.contractedTracking ? '' : null"
+        >
           <option value="partial">Parcial</option>
           <option value="total">Total</option>
         </select></label
       >
       <label class="field"
         ><span>Desde mes</span
-        ><input name="feeFromMonth" type="number" min="1" [(ngModel)]="feeDraft.fromMonth"
+        ><input
+          name="feeFromMonth"
+          type="number"
+          min="1"
+          [(ngModel)]="feeDraft.fromMonth"
+          [attr.disabled]="draft.contractedTracking ? '' : null"
       /></label>
       <label class="field"
         ><span>Hasta mes</span
@@ -223,6 +303,7 @@
           type="number"
           min="1"
           [(ngModel)]="feeDraft.toMonth"
+          [attr.disabled]="draft.contractedTracking ? '' : null"
           placeholder="Fin"
       /></label>
       <label class="field"
@@ -234,6 +315,7 @@
             min="0"
             step="0.05"
             [(ngModel)]="feeDraft.percent"
+            [attr.disabled]="draft.contractedTracking ? '' : null"
           /><span>%</span>
         </div></label
       >
@@ -241,6 +323,7 @@
         class="icon-button add-button"
         type="button"
         (click)="addFeeTier()"
+        [attr.disabled]="draft.contractedTracking ? '' : null"
         aria-label="Añadir tramo"
         title="Añadir tramo"
       >
@@ -251,6 +334,7 @@
       class="icon-button"
       type="button"
       (click)="loadLegalExample()"
+      [attr.disabled]="draft.contractedTracking ? '' : null"
       aria-label="Cargar ejemplo según Ley 5/2019"
       title="Cargar ejemplo según Ley 5/2019"
     >
@@ -297,12 +381,20 @@
               ><strong>{{ bonus.name }}</strong
               ><small
                 >-{{ bonus.interestReduction | number: '1.2-2' }}% ·
-                {{ currency(bonus.annualCost) }}/año</small
+                {{ currency(bonus.annualCost) }}/año ·
+                {{ bonus.prorateCost === false ? 'Coste solo en el total' : 'Coste prorrateado' }}</small
               ></span
             >
-            <span class="bonus-period"
-              >{{ bonus.startMonth ?? 1 }}–{{ bonus.endMonth ?? 'fin' }}</span
+            <span class="bonus-period">{{ bonusIntervalLabel(bonus) }}</span>
+            <button
+              type="button"
+              class="icon-button"
+              (click)="editBonus(bonus.id)"
+              [attr.aria-label]="'Editar ' + bonus.name"
+              [title]="'Editar ' + bonus.name"
             >
+              <mat-icon>edit</mat-icon>
+            </button>
             <button
               type="button"
               class="icon-button remove-button"
@@ -342,28 +434,109 @@
           /><span>€</span>
         </div></label
       >
-      <label class="field"
-        ><span>Desde mes</span
-        ><input name="bonusStart" type="number" min="1" [(ngModel)]="bonusDraft.startMonth"
-      /></label>
-      <label class="field"
-        ><span>Hasta mes</span
-        ><input
-          name="bonusEnd"
-          type="number"
-          min="1"
-          [(ngModel)]="bonusDraft.endMonth"
-          placeholder="Fin"
-      /></label>
+      @if (bonusIntervalsDraft.length === 0) {
+        <label class="field"
+          ><span>Desde mes</span
+          ><input name="bonusStart" type="number" min="1" [(ngModel)]="bonusDraft.startMonth"
+        /></label>
+        <label class="field"
+          ><span>Hasta mes</span
+          ><input
+            name="bonusEnd"
+            type="number"
+            min="1"
+            [(ngModel)]="bonusDraft.endMonth"
+            placeholder="Fin"
+        /></label>
+        <p class="field-hint field-wide">
+          Mes {{ bonusDraft.startMonth }}: {{ monthLabel(bonusDraft.startMonth) }}.
+          @if (bonusDraft.endMonth !== null) {
+            Mes {{ bonusDraft.endMonth }}: {{ monthLabel(bonusDraft.endMonth) }}.
+          }
+        </p>
+      } @else {
+        @for (interval of bonusIntervalsDraft; track $index) {
+          <label class="field"
+            ><span>Intervalo {{ $index + 1 }} · desde mes</span
+            ><input
+              [name]="'bonus-interval-start-' + $index"
+              type="number"
+              min="1"
+              [value]="interval.startMonth"
+              (input)="setBonusIntervalField($index, 'startMonth', $event)"
+          /></label>
+          <label class="field"
+            ><span>Hasta mes (opcional)</span
+            ><input
+              [name]="'bonus-interval-end-' + $index"
+              type="number"
+              min="1"
+              [value]="interval.endMonth ?? ''"
+              (input)="setBonusIntervalField($index, 'endMonth', $event)"
+              placeholder="Fin"
+          /></label>
+          <span class="field-hint"
+            >{{ monthLabel(interval.startMonth) }}–{{
+              interval.endMonth === null ? 'Fin' : monthLabel(interval.endMonth)
+            }}</span
+          >
+          @if (bonusIntervalsDraft.length > 1) {
+            <button
+              class="icon-button remove-button"
+              type="button"
+              (click)="removeBonusInterval($index)"
+              [attr.aria-label]="'Eliminar intervalo ' + ($index + 1)"
+              title="Eliminar intervalo"
+            >
+              <mat-icon>delete</mat-icon>
+            </button>
+          }
+        }
+      }
+      <label class="field">
+        <span>
+          <input
+            name="bonusProrateCost"
+            type="checkbox"
+            [(ngModel)]="bonusDraft.prorateCost"
+          />
+          Prorratear el coste mensualmente
+        </span>
+      </label>
+      @if (bonusDraft.prorateCost === false) {
+        <p class="field-hint field-wide">
+          El coste se incluirá en el total, pero no en las mensualidades ni en la TAE.
+        </p>
+      }
+      <button
+        class="icon-button"
+        type="button"
+        (click)="addBonusInterval()"
+        aria-label="Añadir intervalo de bonificación"
+        title="Añadir intervalo"
+      >
+        <mat-icon>playlist_add</mat-icon>
+      </button>
       <button
         class="icon-button add-button"
         type="button"
         (click)="addBonus()"
-        aria-label="Añadir bonificación"
-        title="Añadir bonificación"
+        [attr.aria-label]="editingBonusId ? 'Guardar bonificación' : 'Añadir bonificación'"
+        [title]="editingBonusId ? 'Guardar bonificación' : 'Añadir bonificación'"
       >
-        <mat-icon>add</mat-icon>
+        <mat-icon>{{ editingBonusId ? 'save' : 'add' }}</mat-icon>
       </button>
+      @if (editingBonusId) {
+        <button
+          class="icon-button"
+          type="button"
+          (click)="cancelBonusEdit()"
+          aria-label="Cancelar edición de bonificación"
+          title="Cancelar edición"
+        >
+          <mat-icon>close</mat-icon>
+        </button>
+      }
     </div>
   </details>
   <details class="editor-section">

@@ -128,11 +128,12 @@ describe('scenario comparison', () => {
     expect(element.querySelectorAll('.portfolio-variant')).toHaveLength(1);
     expect(element.querySelector('.portfolio-variant')!.getAttribute('aria-pressed')).toBe('true');
     const sections = element.querySelectorAll<HTMLDetailsElement>('.editor-section');
-    expect(sections).toHaveLength(5);
+    expect(sections).toHaveLength(6);
     expect(sections[0].open).toBe(true);
+    expect(sections[1].open).toBe(true);
     expect(
       Array.from(sections)
-        .slice(1)
+        .slice(2)
         .every((section) => !section.open),
     ).toBe(true);
     workspace.draft.bank = 'Cambio pendiente';

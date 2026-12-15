@@ -115,6 +115,29 @@ describe('mortgage-validation', () => {
       expect(validateBonus({ ...bonus, startMonth: 5, endMonth: 5 })).toBeNull();
     });
 
+    it('acepta varios intervalos separados y un prorrateo explícito', () => {
+      expect(
+        validateBonus({
+          ...bonus,
+          intervals: [{ startMonth: 1, endMonth: 3 }, { startMonth: 8 }],
+          prorateCost: false,
+        }),
+      ).toBeNull();
+    });
+
+    it('rechaza intervalos vacíos, solapados o mal formados', () => {
+      expect(validateBonus({ ...bonus, intervals: [] })).toContain('al menos un intervalo');
+      expect(
+        validateBonus({
+          ...bonus,
+          intervals: [{ startMonth: 1, endMonth: 4 }, { startMonth: 4, endMonth: 8 }],
+        }),
+      ).toContain('no pueden solaparse');
+      expect(validateBonus({ ...bonus, intervals: [{ startMonth: 2, endMonth: 1 }] })).toContain(
+        'no puede ser anterior',
+      );
+    });
+
     it.each([
       ['sin nombre', { name: ' ' }],
       ['reducción negativa', { interestReduction: -1 }],
@@ -141,6 +164,32 @@ describe('mortgage-validation', () => {
       expect(
         validateAmortization({ ...single, type: 'recurring', frequencyMonths: 12 }),
       ).toBeNull();
+    });
+
+    it('acepta un fin inclusivo y el modo por esfuerzo solo para periódicas', () => {
+      expect(
+        validateAmortization({
+          ...single,
+          type: 'recurring',
+          frequencyMonths: 3,
+          endMonth: 12,
+          calculationMode: 'effort',
+        }),
+      ).toBeNull();
+    });
+
+    it('rechaza un fin anterior al inicio y el modo por esfuerzo para una amortización puntual', () => {
+      expect(
+        validateAmortization({
+          ...single,
+          type: 'recurring',
+          frequencyMonths: 3,
+          endMonth: 11,
+        }),
+      ).toContain('no puede ser anterior');
+      expect(
+        validateAmortization({ ...single, calculationMode: 'effort' }),
+      ).toContain('solo se puede usar');
     });
 
     it.each([
@@ -194,5 +243,62 @@ describe('mortgage-validation', () => {
         scenarios: [{ name: '  ', bonuses: [], amortizations: [] }],
       }),
     ).toContain('nombre para cada escenario');
+  });
+
+  it('valida fechas y ocurrencias del escenario contratado', () => {
+    const trackedMortgage = {
+      ...validMortgage,
+      id: 'mortgage',
+      scenarios: [
+        {
+          id: 'contracted',
+          name: 'Base',
+          bonuses: [],
+          amortizations: [
+            {
+              id: 'recurring',
+              name: 'Periódica',
+              active: true,
+              type: 'recurring',
+              reductionType: 'payment',
+              amount: 100,
+              month: 1,
+              frequencyMonths: 3,
+            },
+          ],
+        },
+      ],
+      contractedTracking: {
+        scenarioId: 'contracted',
+        signingDate: '2025-01-10',
+        firstPaymentDate: '2025-02-01',
+        verifiedAmortizations: [
+          { amortizationId: 'recurring', month: 4, amount: 150, status: 'verified' },
+        ],
+      },
+    };
+
+    expect(validateMortgage(trackedMortgage)).toBeNull();
+    expect(
+      validateMortgage({
+        ...trackedMortgage,
+        contractedTracking: {
+          ...trackedMortgage.contractedTracking,
+          firstPaymentDate: '2024-12-01',
+        },
+      }),
+    ).toContain('formato válido');
+    expect(
+      validateMortgage({
+        ...trackedMortgage,
+        contractedTracking: {
+          ...trackedMortgage.contractedTracking,
+          verifiedAmortizations: [
+            ...trackedMortgage.contractedTracking.verifiedAmortizations,
+            ...trackedMortgage.contractedTracking.verifiedAmortizations,
+          ],
+        },
+      }),
+    ).toContain('duplicadas');
   });
 });

@@ -10,6 +10,8 @@ export interface BonusFields {
   annualCost: unknown;
   startMonth?: unknown;
   endMonth?: unknown;
+  intervals?: unknown;
+  prorateCost?: unknown;
 }
 
 export interface AmortizationFields {
@@ -17,6 +19,8 @@ export interface AmortizationFields {
   month: unknown;
   type?: unknown;
   frequencyMonths?: unknown;
+  endMonth?: unknown;
+  calculationMode?: unknown;
 }
 
 export interface MortgageFields {
@@ -27,6 +31,7 @@ export interface MortgageFields {
   interestRate: unknown;
   cancellationFees?: unknown;
   scenarios?: readonly ScenarioFields[];
+  contractedTracking?: unknown;
 }
 
 export interface ScenarioFields {
@@ -78,7 +83,66 @@ export function validateMortgage(mortgage: MortgageFields): string | null {
     const error = validateScenario(mortgage as Mortgage, scenario as Scenario);
     if (error) return `En el escenario «${text(scenario.name)}»: ${error}`;
   }
+  if (mortgage.contractedTracking !== undefined) {
+    const error = validateContractedTracking(mortgage as Mortgage, mortgage.contractedTracking);
+    if (error) return error;
+  }
   return null;
+}
+
+function validateContractedTracking(mortgage: Mortgage, value: unknown): string | null {
+  if (
+    !isRecord(value) ||
+    typeof value['scenarioId'] !== 'string' ||
+    !value['scenarioId'] ||
+    !isDate(value['signingDate']) ||
+    !isDate(value['firstPaymentDate']) ||
+    value['firstPaymentDate'] < value['signingDate'] ||
+    !Array.isArray(value['verifiedAmortizations'])
+  ) {
+    return 'Los datos del seguimiento contratado no tienen un formato válido.';
+  }
+  const scenario = mortgage.scenarios.find((item) => item.id === value['scenarioId']);
+  if (!scenario) return 'El escenario contratado ya no existe.';
+
+  const occurrences = new Set<string>();
+  for (const occurrence of value['verifiedAmortizations']) {
+    if (
+      !isRecord(occurrence) ||
+      typeof occurrence['amortizationId'] !== 'string' ||
+      !isWholeNumber(occurrence['month'], 1) ||
+      occurrence['month'] > mortgage.years * 12 ||
+      !isPositive(occurrence['amount']) ||
+      (occurrence['status'] !== 'verified' && occurrence['status'] !== 'pending')
+    ) {
+      return 'Una verificación de amortización no tiene un formato válido.';
+    }
+    const amortization = scenario.amortizations.find(
+      (item) => item.id === occurrence['amortizationId'] && item.type === 'recurring',
+    );
+    if (
+      !amortization ||
+      occurrence['month'] < amortization.month ||
+      occurrence['month'] > (amortization.endMonth ?? Infinity) ||
+      !amortization.frequencyMonths ||
+      (occurrence['month'] - amortization.month) % amortization.frequencyMonths !== 0
+    ) {
+      return 'Una verificación no corresponde a una ocurrencia periódica del escenario contratado.';
+    }
+    const key = JSON.stringify([occurrence['amortizationId'], occurrence['month']]);
+    if (occurrences.has(key)) return 'Hay verificaciones duplicadas para una misma ocurrencia.';
+    occurrences.add(key);
+  }
+  return null;
+}
+
+function isDate(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
+    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
+  );
 }
 
 export function validateCancellationFees(value: unknown): string | null {
@@ -249,16 +313,49 @@ export function validateBonus(bonus: BonusFields): string | null {
   if (!isNonNegative(bonus.annualCost)) {
     return `El coste anual de «${name}» debe ser un número igual o superior a 0.`;
   }
+  if (bonus.prorateCost !== undefined && typeof bonus.prorateCost !== 'boolean') {
+    return `Indica si el coste de «${name}» se prorratea mensualmente.`;
+  }
+  if (bonus.intervals !== undefined) {
+    if (!Array.isArray(bonus.intervals) || bonus.intervals.length === 0) {
+      return `Añade al menos un intervalo para «${name}».`;
+    }
+    const intervals: { startMonth: number; endMonth: number }[] = [];
+    for (const interval of bonus.intervals) {
+      if (!isRecord(interval) || !isWholeNumber(interval['startMonth'], 1)) {
+        return `El mes de inicio de «${name}» debe ser un número entero de 1 o más.`;
+      }
+      const endMonth = interval['endMonth'];
+      if (endMonth !== undefined && endMonth !== null && !isWholeNumber(endMonth, 1)) {
+        return `El mes final de «${name}» debe ser un número entero de 1 o más, o quedar vacío.`;
+      }
+      if (endMonth !== undefined && endMonth !== null && endMonth < interval['startMonth']) {
+        return `El mes final de «${name}» no puede ser anterior al de inicio.`;
+      }
+      intervals.push({
+        startMonth: interval['startMonth'],
+        endMonth: endMonth ?? Infinity,
+      });
+    }
+    intervals.sort((left, right) => left.startMonth - right.startMonth);
+    for (let index = 1; index < intervals.length; index += 1) {
+      if (intervals[index].startMonth <= intervals[index - 1].endMonth) {
+        return `Los intervalos de «${name}» no pueden solaparse.`;
+      }
+    }
+    return null;
+  }
   const start = bonus.startMonth === undefined ? 1 : bonus.startMonth;
   if (!isWholeNumber(start, 1)) {
     return `El mes de inicio de «${name}» debe ser un número entero de 1 o más.`;
   }
-  if (bonus.endMonth === undefined || bonus.endMonth === null) return null;
-  if (!isWholeNumber(bonus.endMonth, 1)) {
-    return `El mes final de «${name}» debe ser un número entero de 1 o más, o quedar vacío.`;
-  }
-  if (bonus.endMonth < start) {
-    return `El mes final de «${name}» no puede ser anterior al mes de inicio.`;
+  if (bonus.endMonth !== undefined && bonus.endMonth !== null) {
+    if (!isWholeNumber(bonus.endMonth, 1)) {
+      return `El mes final de «${name}» debe ser un número entero de 1 o más, o quedar vacío.`;
+    }
+    if (bonus.endMonth < start) {
+      return `El mes final de «${name}» no puede ser anterior al de inicio.`;
+    }
   }
   return null;
 }
@@ -271,6 +368,24 @@ export function validateAmortization(item: AmortizationFields): string | null {
   }
   if (item.type === 'recurring' && !isWholeNumber(item.frequencyMonths, 1)) {
     return 'La frecuencia de la amortización periódica debe ser un número entero de meses de 1 o más.';
+  }
+  if (
+    item.calculationMode !== undefined &&
+    item.calculationMode !== 'fixed' &&
+    item.calculationMode !== 'effort'
+  ) {
+    return 'El modo de cálculo de la amortización no es válido.';
+  }
+  if (item.calculationMode === 'effort' && item.type !== 'recurring') {
+    return 'El modo por esfuerzo solo se puede usar en amortizaciones periódicas.';
+  }
+  if (item.endMonth !== undefined && item.endMonth !== null) {
+    if (item.type !== 'recurring' || !isWholeNumber(item.endMonth, 1)) {
+      return 'El mes final solo se puede indicar como un entero en una amortización periódica.';
+    }
+    if (item.endMonth < item.month) {
+      return 'El mes final de la amortización periódica no puede ser anterior al primero.';
+    }
   }
   return null;
 }

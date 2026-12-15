@@ -14,15 +14,21 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { createId } from '../../domain/mortgage/mortgage-calculator';
-import type { Mortgage, Scenario } from '../../domain/mortgage/mortgage.model';
+import type {
+  ContractedTracking,
+  Mortgage,
+  Scenario,
+  VerifiedAmortization,
+} from '../../domain/mortgage/mortgage.model';
 import { initializeFirebaseApp } from '../../core/firebase/firebase-app';
 import { validateMortgage } from '../../domain/mortgage/mortgage-validation';
 
-const MAX_BATCH_WRITES = 450;
+const MAX_BATCH_WRITES = 480;
 const MAX_SCENARIOS = 8;
 const MAX_BONUSES_PER_SCENARIO = 16;
 const MAX_AMORTIZATIONS_PER_SCENARIO = 32;
 const MAX_FEE_TIERS_PER_TYPE = 20;
+const MAX_VERIFIED_MONTHS_PER_AMORTIZATION = 600;
 
 export const FIRESTORE_DATABASE = new InjectionToken<Firestore | null>('FIRESTORE_DATABASE', {
   providedIn: 'root',
@@ -174,6 +180,8 @@ function createOperations(uid: string, mortgage: Mortgage, generation: string): 
           active: bonus.active,
           interestReduction: bonus.interestReduction,
           annualCost: bonus.annualCost,
+          ...(bonus.intervals === undefined ? {} : { intervals: bonus.intervals }),
+          ...(bonus.prorateCost === undefined ? {} : { prorateCost: bonus.prorateCost }),
           ...(bonus.startMonth === undefined ? {} : { startMonth: bonus.startMonth }),
           ...(bonus.endMonth === undefined ? {} : { endMonth: bonus.endMonth }),
         },
@@ -195,10 +203,48 @@ function createOperations(uid: string, mortgage: Mortgage, generation: string): 
           ...(amortization.frequencyMonths === undefined
             ? {}
             : { frequencyMonths: amortization.frequencyMonths }),
+          ...(amortization.endMonth === undefined ? {} : { endMonth: amortization.endMonth }),
+          ...(amortization.calculationMode === undefined
+            ? {}
+            : { calculationMode: amortization.calculationMode }),
         },
       });
     });
   });
+
+  if (mortgage.contractedTracking) {
+    const tracking = mortgage.contractedTracking;
+    const trackingPath = `${root}/contractedTracking/${generation}`;
+    operations.push({
+      path: trackingPath,
+      data: {
+        generation,
+        scenarioId: tracking.scenarioId,
+        signingDate: tracking.signingDate,
+        firstPaymentDate: tracking.firstPaymentDate,
+      },
+    });
+    const occurrencesByAmortization = new Map<
+      string,
+      { index: number; month: number; amount: number; status: VerifiedAmortization['status'] }[]
+    >();
+    tracking.verifiedAmortizations.forEach((occurrence, index) => {
+      const occurrences = occurrencesByAmortization.get(occurrence.amortizationId) ?? [];
+      occurrences.push({
+        index,
+        month: occurrence.month,
+        amount: occurrence.amount,
+        status: occurrence.status,
+      });
+      occurrencesByAmortization.set(occurrence.amortizationId, occurrences);
+    });
+    for (const [amortizationId, occurrences] of occurrencesByAmortization) {
+      operations.push({
+        path: `${trackingPath}/verifiedAmortizations/${generatedDocumentId(generation, amortizationId)}`,
+        data: { generation, amortizationId, occurrences },
+      });
+    }
+  }
 
   for (const kind of ['partial', 'total'] as const) {
     mortgage.cancellationFees[kind].forEach((tier, index) => {
@@ -474,6 +520,12 @@ export class FirebaseMortgageRepository {
     const scenarioSnapshots = await getDocs(
       query(collection(database, rootPath, 'scenarios'), where('generation', '==', generation)),
     );
+    const trackingSnapshots = await getDocs(
+      query(
+        collection(database, rootPath, 'contractedTracking'),
+        where('generation', '==', generation),
+      ),
+    );
     const feeSnapshots = await getDocs(
       query(
         collection(database, rootPath, 'cancellationFees'),
@@ -497,6 +549,76 @@ export class FirebaseMortgageRepository {
       throw new Error(`Orden Firestore inválido: escenarios de ${id}.`);
     }
     const scenarios = scenarioEntries.map((entry) => entry.value);
+    if (trackingSnapshots.docs.length > 1) {
+      throw new Error(`Seguimiento contratado duplicado: ${id}.`);
+    }
+    let contractedTracking: ContractedTracking | undefined;
+    const trackingDocument = trackingSnapshots.docs[0];
+    if (trackingDocument) {
+      const data = requireRecord(trackingDocument.data(), trackingDocument.ref.path);
+      if (
+        !exactKeys(data, ['generation', 'scenarioId', 'signingDate', 'firstPaymentDate']) ||
+        data['generation'] !== generation ||
+        trackingDocument.id !== generation
+      ) {
+        throw new Error(`Esquema de seguimiento contratado Firestore inválido: ${trackingDocument.ref.path}.`);
+      }
+      const occurrenceSnapshots = await getDocs(
+        query(
+          collection(trackingDocument.ref, 'verifiedAmortizations'),
+          where('generation', '==', generation),
+        ),
+      );
+      const indexedOccurrences: { index: number; value: VerifiedAmortization }[] = [];
+      for (const occurrenceDocument of occurrenceSnapshots.docs) {
+        const occurrenceData = requireRecord(
+          occurrenceDocument.data(),
+          occurrenceDocument.ref.path,
+        );
+        if (
+          !exactKeys(occurrenceData, ['generation', 'amortizationId', 'occurrences']) ||
+          occurrenceData['generation'] !== generation ||
+          !Array.isArray(occurrenceData['occurrences']) ||
+          occurrenceData['occurrences'].length === 0 ||
+          occurrenceData['occurrences'].length > MAX_VERIFIED_MONTHS_PER_AMORTIZATION
+        ) {
+          throw new Error(`Esquema de verificaciones Firestore inválido: ${occurrenceDocument.ref.path}.`);
+        }
+        const amortizationId = requireId(
+          occurrenceData['amortizationId'],
+          'amortización verificada',
+        );
+        requireGeneratedId(occurrenceDocument, generation, amortizationId);
+        for (const item of occurrenceData['occurrences']) {
+          const value = requireRecord(item, occurrenceDocument.ref.path);
+          if (
+            !exactKeys(value, ['index', 'month', 'amount', 'status']) ||
+            (value['status'] !== 'verified' && value['status'] !== 'pending')
+          ) {
+            throw new Error(`Verificación Firestore inválida: ${occurrenceDocument.ref.path}.`);
+          }
+          indexedOccurrences.push({
+            index: requireIndex(value['index'], occurrenceDocument.ref.path),
+            value: {
+              amortizationId,
+              month: requireIndex(value['month'], occurrenceDocument.ref.path),
+              amount: value['amount'] as number,
+              status: value['status'],
+            },
+          });
+        }
+      }
+      indexedOccurrences.sort((left, right) => left.index - right.index);
+      if (indexedOccurrences.some((entry, index) => entry.index !== index)) {
+        throw new Error(`Orden Firestore inválido: verificaciones de ${id}.`);
+      }
+      contractedTracking = {
+        scenarioId: requireId(data['scenarioId'], 'escenario contratado'),
+        signingDate: requireText(data['signingDate'], 'fecha de firma', 10),
+        firstPaymentDate: requireText(data['firstPaymentDate'], 'fecha de primera cuota', 10),
+        verifiedAmortizations: indexedOccurrences.map((entry) => entry.value),
+      };
+    }
     const cancellationFees = {
       partial: [] as Mortgage['cancellationFees']['partial'],
       total: [] as Mortgage['cancellationFees']['total'],
@@ -549,6 +671,7 @@ export class FirebaseMortgageRepository {
       ...(root['startDate'] === undefined
         ? {}
         : { startDate: requireText(root['startDate'], 'oferta.startDate', 32) }),
+      ...(contractedTracking ? { contractedTracking } : {}),
       scenarios,
       updatedAt: requireText(root['updatedAt'], 'oferta.updatedAt', 40),
     };
@@ -585,8 +708,10 @@ export class FirebaseMortgageRepository {
           'annualCost',
         ];
         if (
-          !exactKeys(value, fields, ['startMonth', 'endMonth']) ||
-          value['generation'] !== generation
+          !exactKeys(value, fields, ['startMonth', 'endMonth', 'intervals', 'prorateCost']) ||
+          value['generation'] !== generation ||
+          (value['intervals'] !== undefined && !Array.isArray(value['intervals'])) ||
+          (value['prorateCost'] !== undefined && typeof value['prorateCost'] !== 'boolean')
         ) {
           throw new Error(`Esquema de bonificación Firestore inválido: ${bonus.ref.path}.`);
         }
@@ -600,6 +725,25 @@ export class FirebaseMortgageRepository {
             active: value['active'] as boolean,
             interestReduction: value['interestReduction'] as number,
             annualCost: value['annualCost'] as number,
+            ...(Array.isArray(value['intervals'])
+              ? {
+                  intervals: value['intervals'].map((interval) => {
+                    const item = requireRecord(interval, bonus.ref.path);
+                    if (!exactKeys(item, ['startMonth'], ['endMonth'])) {
+                      throw new Error(`Intervalo de bonificación Firestore inválido: ${bonus.ref.path}.`);
+                    }
+                    return {
+                      startMonth: requireIndex(item['startMonth'], bonus.ref.path),
+                      ...(item['endMonth'] === undefined
+                        ? {}
+                        : { endMonth: requireIndex(item['endMonth'], bonus.ref.path) }),
+                    };
+                  }),
+                }
+              : {}),
+            ...(value['prorateCost'] === undefined
+              ? {}
+              : { prorateCost: value['prorateCost'] as boolean }),
             ...(value['startMonth'] === undefined
               ? {}
               : { startMonth: value['startMonth'] as number }),
@@ -624,7 +768,13 @@ export class FirebaseMortgageRepository {
           'amount',
           'month',
         ];
-        if (!exactKeys(value, fields, ['frequencyMonths']) || value['generation'] !== generation) {
+        if (
+          !exactKeys(value, fields, ['frequencyMonths', 'endMonth', 'calculationMode']) ||
+          value['generation'] !== generation ||
+          (value['calculationMode'] !== undefined &&
+            value['calculationMode'] !== 'fixed' &&
+            value['calculationMode'] !== 'effort')
+        ) {
           throw new Error(`Esquema de amortización Firestore inválido: ${amortization.ref.path}.`);
         }
         const amortizationId = requireId(value['id'], 'amortización');
@@ -642,6 +792,12 @@ export class FirebaseMortgageRepository {
             ...(value['frequencyMonths'] === undefined
               ? {}
               : { frequencyMonths: value['frequencyMonths'] as number }),
+            ...(value['endMonth'] === undefined
+              ? {}
+              : { endMonth: value['endMonth'] as number }),
+            ...(value['calculationMode'] === undefined
+              ? {}
+              : { calculationMode: value['calculationMode'] as 'fixed' | 'effort' }),
           },
         };
       },
@@ -687,6 +843,7 @@ export class FirebaseMortgageRepository {
     const rootPath = mortgagePath(uid, mortgageId);
     const scenarios = await getDocs(collection(database, rootPath, 'scenarios'));
     const fees = await getDocs(collection(database, rootPath, 'cancellationFees'));
+    const trackingDocuments = await getDocs(collection(database, rootPath, 'contractedTracking'));
     const operations: WriteOperation[] = [];
     for (const fee of fees.docs) {
       if (activeGeneration === null || fee.data()['generation'] !== activeGeneration) {
@@ -707,6 +864,17 @@ export class FirebaseMortgageRepository {
       }
       if (activeGeneration === null || scenario.data()['generation'] !== activeGeneration) {
         operations.push({ path: scenario.ref.path });
+      }
+    }
+    for (const tracking of trackingDocuments.docs) {
+      const occurrences = await getDocs(collection(tracking.ref, 'verifiedAmortizations'));
+      for (const occurrence of occurrences.docs) {
+        if (activeGeneration === null || occurrence.data()['generation'] !== activeGeneration) {
+          operations.push({ path: occurrence.ref.path });
+        }
+      }
+      if (activeGeneration === null || tracking.data()['generation'] !== activeGeneration) {
+        operations.push({ path: tracking.ref.path });
       }
     }
     return operations;

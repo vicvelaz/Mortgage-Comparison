@@ -162,6 +162,38 @@ describe('Firestore security rules', () => {
     expect((await assertSucceeds(feeRef.get())).data()).toEqual(fee);
   });
 
+  it('allows the owner to write contracted tracking and grouped verified occurrences', async () => {
+    const db = environment.authenticatedContext('owner').firestore();
+    const tracking = {
+      generation,
+      scenarioId: 'scenario-1',
+      signingDate: '2026-01-15',
+      firstPaymentDate: '2026-02-01',
+    };
+    const verified = {
+      generation,
+      amortizationId: 'recurring-1',
+      occurrences: [{ index: 0, month: 12, amount: 1250, status: 'verified' }],
+    };
+    const trackingRef = db.doc(
+      `users/owner/mortgages/${mortgage.id}/contractedTracking/${generation}`,
+    );
+    const verifiedRef = db.doc(
+      `users/owner/mortgages/${mortgage.id}/contractedTracking/${generation}/verifiedAmortizations/${generation}__recurring-1`,
+    );
+    const batch = db.batch();
+    batch.set(db.doc(`users/owner/mortgages/${mortgage.id}`), mortgage);
+    batch.set(trackingRef, tracking);
+    batch.set(verifiedRef, verified);
+
+    await assertSucceeds(batch.commit());
+    expect((await assertSucceeds(trackingRef.get())).data()).toEqual(tracking);
+    expect((await assertSucceeds(verifiedRef.get())).data()).toEqual(verified);
+    await assertFails(
+      verifiedRef.set({ ...verified, unexpected: true }),
+    );
+  });
+
   it('denies access when there is no authenticated session', async () => {
     const ref = environment
       .unauthenticatedContext()
@@ -239,6 +271,52 @@ describe('Firestore security rules', () => {
     expect(
       (await getDocs(collection(database, `users/${uid}/mortgages/${mortgage.id}/scenarios`))).size,
     ).toBe(0);
+  }, 30000);
+
+  it('round trips tracked occurrences and cleans their generation when tracking is removed', async () => {
+    const uid = 'repository-tracking';
+    const database = modularDatabase(uid);
+    const repository = new FirebaseMortgageRepository(database);
+    const mortgage = validMortgage('tracked-mortgage');
+    mortgage.scenarios[0].amortizations = [
+      {
+        id: 'recurring-1',
+        name: 'Extra anual',
+        active: true,
+        type: 'recurring',
+        reductionType: 'term',
+        amount: 1000,
+        month: 12,
+        frequencyMonths: 12,
+      },
+    ];
+    mortgage.contractedTracking = {
+      scenarioId: 'scenario-1',
+      signingDate: '2026-01-15',
+      firstPaymentDate: '2026-02-01',
+      verifiedAmortizations: [
+        { amortizationId: 'recurring-1', month: 24, amount: 1250, status: 'verified' },
+        { amortizationId: 'recurring-1', month: 12, amount: 1000, status: 'pending' },
+      ],
+    };
+
+    await repository.saveIfNewer(uid, mortgage);
+    expect(await repository.get(uid, mortgage.id)).toEqual(mortgage);
+
+    const updated = {
+      ...mortgage,
+      contractedTracking: undefined,
+      updatedAt: '2026-01-02T10:00:00.000Z',
+    };
+    await repository.save(uid, updated);
+    expect(
+      (
+        await getDocs(
+          collection(database, `users/${uid}/mortgages/${mortgage.id}/contractedTracking`),
+        )
+      ).size,
+    ).toBe(0);
+    expect(await repository.get(uid, mortgage.id)).toEqual(updated);
   }, 30000);
 
   it('does not let concurrent generation cleanup remove the active version', async () => {

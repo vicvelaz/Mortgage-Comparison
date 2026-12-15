@@ -1,21 +1,64 @@
-<div class="app-frame">
+<div class="app-frame" [class.sidebar-collapsed]="sidebarCollapsed()">
   <aside class="sidebar">
     <a class="brand" routerLink="/dashboard" aria-label="Inicio">
       <span class="brand-mark">CH</span>
       <span><small>COMPARADOR DE</small><strong>HIPOTECAS</strong></span>
     </a>
 
+    <button
+      class="sidebar-toggle"
+      type="button"
+      (click)="toggleSidebar()"
+      [attr.aria-label]="sidebarCollapsed() ? 'Expandir barra lateral' : 'Contraer barra lateral'"
+      [attr.title]="sidebarCollapsed() ? 'Expandir barra lateral' : 'Contraer barra lateral'"
+      [attr.aria-expanded]="!sidebarCollapsed()"
+      aria-controls="primary-navigation"
+    >
+      <mat-icon aria-hidden="true">{{ sidebarCollapsed() ? 'chevron_right' : 'chevron_left' }}</mat-icon>
+    </button>
+
     <div class="nav-caption">ESPACIO DE TRABAJO</div>
-    <nav class="main-nav" aria-label="Navegación principal">
-      <a routerLink="/dashboard" [class.active]="activeView() === 'dashboard'">
-        <span class="nav-symbol">01</span><span>Resumen</span>
+    <nav id="primary-navigation" class="main-nav" aria-label="Navegación principal">
+      <a
+        routerLink="/dashboard"
+        [class.active]="activeView() === 'dashboard'"
+        [attr.aria-current]="activeView() === 'dashboard' ? 'page' : null"
+        aria-label="Resumen"
+        title="Resumen"
+      >
+        <mat-icon class="nav-symbol" aria-hidden="true">dashboard</mat-icon>
+        <span class="nav-label">Resumen</span>
       </a>
-      <a routerLink="/mortgages" [class.active]="activeView() === 'mortgages'">
-        <span class="nav-symbol">02</span><span>Mis ofertas</span>
+      <a
+        routerLink="/mortgages"
+        [class.active]="activeView() === 'mortgages'"
+        [attr.aria-current]="activeView() === 'mortgages' ? 'page' : null"
+        aria-label="Mis ofertas"
+        title="Mis ofertas"
+      >
+        <mat-icon class="nav-symbol" aria-hidden="true">edit_note</mat-icon>
+        <span class="nav-label">Mis ofertas</span>
         <span class="nav-count">{{ mortgages().length }}</span>
       </a>
-      <a routerLink="/comparison" [class.active]="activeView() === 'comparison'">
-        <span class="nav-symbol">03</span><span>Comparador</span>
+      <a
+        routerLink="/contracted"
+        [class.active]="activeView() === 'contracted'"
+        [attr.aria-current]="activeView() === 'contracted' ? 'page' : null"
+        aria-label="Seguimiento contratado"
+        title="Seguimiento contratado"
+      >
+        <mat-icon class="nav-symbol" aria-hidden="true">calendar_month</mat-icon>
+        <span class="nav-label">Seguimiento</span>
+      </a>
+      <a
+        routerLink="/comparison"
+        [class.active]="activeView() === 'comparison'"
+        [attr.aria-current]="activeView() === 'comparison' ? 'page' : null"
+        aria-label="Comparador"
+        title="Comparador"
+      >
+        <mat-icon class="nav-symbol" aria-hidden="true">compare_arrows</mat-icon>
+        <span class="nav-label">Comparador</span>
       </a>
     </nav>
 
@@ -40,7 +83,9 @@
             ? 'Resumen'
             : activeView() === 'mortgages'
               ? 'Mis ofertas'
-              : 'Comparador'
+              : activeView() === 'contracted'
+                ? 'Seguimiento contratado'
+                : 'Comparador'
         }}
       </div>
       <div class="top-actions">
@@ -320,7 +365,10 @@
                 class="icon-button danger-link"
                 type="button"
                 (click)="deleteScenario()"
-                [disabled]="draft.scenarios.length <= 1"
+                [disabled]="
+                  draft.scenarios.length <= 1 ||
+                  draft.contractedTracking?.scenarioId === activeScenario()?.id
+                "
                 aria-label="Eliminar escenario"
                 title="Eliminar escenario"
               >
@@ -373,6 +421,26 @@
                     <span class="base-label">Base</span>
                   </button>
                   @if (mortgage.id !== draft.id || editingId()) {
+                    @if (mortgage.contractedTracking) {
+                      <button
+                        class="icon-button"
+                        type="button"
+                        (click)="openContractedMortgage(mortgage)"
+                        [attr.aria-label]="'Abrir seguimiento de ' + mortgage.name"
+                        title="Abrir seguimiento contratado"
+                      >
+                        <mat-icon>calendar_month</mat-icon>
+                      </button>
+                      <button
+                        class="icon-button"
+                        type="button"
+                        (click)="duplicateMortgage(mortgage)"
+                        [attr.aria-label]="'Duplicar oferta contratada ' + mortgage.name"
+                        title="Duplicar como oferta editable"
+                      >
+                        <mat-icon>content_copy</mat-icon>
+                      </button>
+                    }
                     <button
                       class="icon-button danger-link"
                       type="button"
@@ -435,6 +503,297 @@
 
         @if (editingResult(); as detail) {
           <app-amortization-schedule [detail]="detail" />
+        }
+      </section>
+
+      <section class="view" [hidden]="activeView() !== 'contracted'">
+        @if (contractedDetail(); as detail) {
+          <div class="page-heading compact-heading">
+            <div>
+              <p class="eyebrow">SEGUIMIENTO CONTRATADO</p>
+              <h1>{{ detail.mortgage.name }}</h1>
+              <p class="heading-note">
+                {{ detail.mortgage.bank }} · {{ detail.scenario.name }} · Firmada
+                {{ detail.mortgage.contractedTracking!.signingDate }} · Primera cuota
+                {{ detail.mortgage.contractedTracking!.firstPaymentDate }}
+              </p>
+            </div>
+            <button
+              class="icon-button"
+              type="button"
+              (click)="editMortgage(detail.mortgage, detail.scenario.id)"
+              aria-label="Editar configuración de seguimiento"
+              title="Editar seguimiento"
+            >
+              <mat-icon>edit</mat-icon>
+            </button>
+          </div>
+
+          <section class="panel contracted-picker">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">HIPOTECAS CONTRATADAS</p>
+                <h2>Seguimiento</h2>
+              </div>
+              <span class="selection-count">{{ contractedMortgages().length }}</span>
+            </div>
+            <div class="selection-list">
+              @for (mortgage of contractedMortgages(); track mortgage.id) {
+                <button
+                  type="button"
+                  class="portfolio-variant"
+                  [class.offer-active]="contractedMortgageId() === mortgage.id"
+                  [attr.aria-pressed]="contractedMortgageId() === mortgage.id"
+                  (click)="openContractedMortgage(mortgage)"
+                >
+                  <mat-icon>home</mat-icon>
+                  <span>{{ mortgage.name }}<small>{{ mortgage.bank }}</small></span>
+                </button>
+              }
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">RESUMEN</p>
+                <h2>Costes y amortización</h2>
+              </div>
+              <span class="selection-count">{{ detail.result.rows.length }} cuotas</span>
+            </div>
+            <div class="detail-kpis">
+              <div>
+                <small>Cuota inicial</small><strong>{{ currency(detail.result.firstPayment) }}</strong>
+              </div>
+              <div>
+                <small>Intereses totales</small><strong>{{ currency(detail.result.totalInterest) }}</strong>
+              </div>
+              <div>
+                <small>Coste bonificaciones</small><strong>{{ currency(detail.result.bonusCost) }}</strong>
+              </div>
+              <div>
+                <small>Coste total</small><strong>{{ currency(detail.result.totalCost) }}</strong>
+              </div>
+            </div>
+          </section>
+
+          <app-amortization-schedule [detail]="detail" [breakdownOnly]="true" />
+
+          <details class="panel contracted-calendar" open>
+            <summary class="panel-heading">
+              <div>
+                <p class="eyebrow">PREVISIÓN Y PAGOS REALES</p>
+                <h2>Calendario mensual</h2>
+              </div>
+              <span class="schedule-caption">{{ detail.result.rows.length }} mensualidades</span>
+            </summary>
+            <div class="table-scroll schedule-table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Mes</th>
+                    <th>Cuota ordinaria</th>
+                    <th>Interés</th>
+                    <th>Capital</th>
+                    <th>Amortizaciones extra</th>
+                    <th>Coste bonificaciones</th>
+                    <th>Capital pendiente</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of detail.result.rows; track row.month) {
+                    <tr>
+                      <td>{{ row.month }} · {{ contractedMonthLabel(row.month) }}</td>
+                      <td>{{ currency(row.payment) }}</td>
+                      <td>{{ currency(row.interest) }}</td>
+                      <td>{{ currency(row.principal) }}</td>
+                      <td>
+                        @for (event of row.amortizationEvents; track event.id) {
+                          <span class="contracted-event"
+                            >{{ event.name }} · {{ currency(event.amount) }}</span
+                          >
+                        }
+                        @for (item of contractedRecurringAt(row.month); track item.id) {
+                          @if (contractedOccurrence(item.id, row.month); as occurrence) {
+                            @if (occurrence.status === 'pending') {
+                              <small class="row-warning"
+                                >Pendiente de reconfirmar · guardado
+                                {{ currency(occurrence.amount) }}</small
+                              >
+                            } @else {
+                              <small>Confirmada · {{ currency(occurrence.amount) }}</small>
+                            }
+                          } @else {
+                            <small>Prevista · {{ currency(contractedForecast(row.month, item.id)) }}</small>
+                          }
+                        }
+                        @if (row.amortizationEvents.length === 0 && contractedRecurringAt(row.month).length === 0) {
+                          —
+                        }
+                      </td>
+                      <td>{{ row.bonusCost ? currency(row.bonusCost) : '—' }}</td>
+                      <td>{{ currency(row.remainingCapital) }}</td>
+                      <td>
+                        @if (contractedRecurringAt(row.month).length === 0) {
+                          <span>Previsión</span>
+                        } @else {
+                          @for (item of contractedRecurringAt(row.month); track item.id) {
+                            @if (contractedOccurrence(item.id, row.month); as occurrence) {
+                              <span>{{ occurrence.status === 'verified' ? 'Confirmada' : 'Pendiente' }}</span>
+                            } @else {
+                              <span>Prevista</span>
+                            }
+                          }
+                        }
+                      </td>
+                      <td class="contracted-row-actions">
+                        <button
+                          type="button"
+                          class="icon-button"
+                          (click)="openContractedDetails(row.month)"
+                          [attr.aria-label]="'Ver detalles del mes ' + row.month"
+                          title="Ver detalles"
+                        >
+                          <mat-icon>info</mat-icon>
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-button"
+                          (click)="openContractedAmortization(row.month)"
+                          [attr.aria-label]="'Añadir amortización al mes ' + row.month"
+                          title="Añadir amortización"
+                        >
+                          <mat-icon>add</mat-icon>
+                        </button>
+                        @for (item of contractedRecurringAt(row.month); track item.id) {
+                          <button
+                            type="button"
+                            class="icon-button"
+                            (click)="openContractedVerification(row.month, item.id)"
+                            [disabled]="contractedForecast(row.month, item.id) <= 0"
+                            [attr.aria-label]="'Verificar ' + item.name + ' en el mes ' + row.month"
+                            title="Verificar ocurrencia"
+                          >
+                            <mat-icon>fact_check</mat-icon>
+                          </button>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          @if (contractedDialog(); as dialog) {
+            <div class="dialog-backdrop">
+              <section
+                class="panel contracted-dialog"
+                role="dialog"
+                aria-modal="true"
+                [attr.aria-labelledby]="'contracted-dialog-title'"
+              >
+                <div class="panel-heading">
+                  <div>
+                    <p class="eyebrow">{{ contractedMonthLabel(dialog.month) }}</p>
+                    <h2 id="contracted-dialog-title">
+                      @if (dialog.kind === 'details') {
+                        Detalle del mes {{ dialog.month }}
+                      } @else if (dialog.kind === 'add') {
+                        Añadir amortización
+                      } @else {
+                        Verificar amortización periódica
+                      }
+                    </h2>
+                  </div>
+                  <button
+                    class="icon-button"
+                    type="button"
+                    (click)="closeContractedDialog()"
+                    aria-label="Cerrar diálogo"
+                    title="Cerrar"
+                  >
+                    <mat-icon>close</mat-icon>
+                  </button>
+                </div>
+                @if (dialog.kind === 'details') {
+                  @if (contractedDetailRow(dialog.month); as row) {
+                    <dl class="contracted-detail-list">
+                      <div><dt>Cuota ordinaria</dt><dd>{{ currency(row.payment) }}</dd></div>
+                      <div>
+                        <dt>Interés</dt>
+                        <dd>{{ currency(row.interest) }} · {{ (row.payment ? row.interest / row.payment * 100 : 0) | number: '1.1-1' }}%</dd>
+                      </div>
+                      <div>
+                        <dt>Capital</dt>
+                        <dd>{{ currency(row.principal) }} · {{ (row.payment ? row.principal / row.payment * 100 : 0) | number: '1.1-1' }}%</dd>
+                      </div>
+                      <div><dt>Amortización extra</dt><dd>{{ currency(row.extraPayment) }}</dd></div>
+                      <div><dt>Comisiones</dt><dd>{{ currency(row.fee) }}</dd></div>
+                      <div><dt>Coste de bonificaciones prorrateado</dt><dd>{{ currency(row.bonusCost) }}</dd></div>
+                      <div><dt>Capital pendiente</dt><dd>{{ currency(row.remainingCapital) }}</dd></div>
+                      @for (event of row.amortizationEvents; track event.id) {
+                        <div><dt>{{ event.name }}</dt><dd>{{ currency(event.amount) }} · comisión {{ currency(event.fee) }}</dd></div>
+                      }
+                    </dl>
+                  }
+                } @else if (dialog.kind === 'add') {
+                  <form class="contracted-dialog-form" (ngSubmit)="saveContractedDialog()">
+                    <label class="field"
+                      ><span>Nombre</span
+                      ><input name="contractedAmortizationName" [(ngModel)]="contractedAmortizationDraft.name"
+                    /></label>
+                    <label class="field"
+                      ><span>Importe</span
+                      ><input
+                        name="contractedAmortizationAmount"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        required
+                        [(ngModel)]="contractedAmortizationDraft.amount"
+                    /></label>
+                    <label class="field"
+                      ><span>Aplicar a</span
+                      ><select name="contractedAmortizationReduction" [(ngModel)]="contractedAmortizationDraft.reductionType">
+                        <option value="payment">Reducir cuota</option>
+                        <option value="term">Reducir plazo</option>
+                      </select></label
+                    >
+                    <button class="button button-outline" type="submit">Guardar amortización</button>
+                  </form>
+                } @else {
+                  <form class="contracted-dialog-form" (ngSubmit)="saveContractedDialog()">
+                    <p>Importe previsto: {{ currency(contractedForecast(dialog.month, dialog.amortizationId)) }}</p>
+                    <label class="field"
+                      ><span>Importe real</span
+                      ><input
+                        name="contractedVerificationAmount"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        required
+                        [(ngModel)]="contractedVerificationAmount"
+                    /></label>
+                    <button class="button button-outline" type="submit">Confirmar ocurrencia</button>
+                  </form>
+                }
+              </section>
+            </div>
+          }
+        } @else {
+          <div class="page-heading compact-heading">
+            <div>
+              <p class="eyebrow">SEGUIMIENTO CONTRATADO</p>
+              <h1>Sin hipotecas contratadas</h1>
+              <p class="heading-note">Marca una oferta como contratada para iniciar el seguimiento.</p>
+            </div>
+            <button class="button button-outline" type="button" (click)="setView('mortgages')">
+              Ir a mis ofertas
+            </button>
+          </div>
         }
       </section>
 

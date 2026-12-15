@@ -1,4 +1,5 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import {
   AfterViewInit,
   Component,
@@ -28,11 +29,18 @@ import {
 } from 'chart.js';
 import { filter } from 'rxjs';
 import {
+  calculateContractedMortgage,
   calculateMortgage,
   createId,
   relativeCostPer100,
 } from '../../domain/mortgage/mortgage-calculator';
-import type { Mortgage, MortgageResult, Scenario } from '../../domain/mortgage/mortgage.model';
+import type {
+  Amortization,
+  Mortgage,
+  MortgageResult,
+  Scenario,
+} from '../../domain/mortgage/mortgage.model';
+import { verifyAmortizationOccurrence } from '../../domain/mortgage/contracted-tracking';
 import { MortgageFormComponent } from '../mortgages/mortgage-form/mortgage-form';
 import { AmortizationScheduleComponent } from '../mortgages/amortization/amortization-schedule';
 import { ChartViewportComponent } from '../../shared/chart-viewport/chart-viewport';
@@ -74,8 +82,12 @@ Chart.register(
 Chart.defaults.color = '#aaaab3';
 Chart.defaults.borderColor = '#36363e';
 
-type ViewName = 'dashboard' | 'mortgages' | 'comparison';
+type ViewName = 'dashboard' | 'mortgages' | 'comparison' | 'contracted';
 type ResultKey = 'totalCost' | 'firstPayment' | 'totalInterest';
+type ContractedDialog =
+  | { kind: 'details'; month: number }
+  | { kind: 'add'; month: number }
+  | { kind: 'verify'; month: number; amortizationId: string };
 
 interface ScenarioResult {
   mortgage: Mortgage;
@@ -143,6 +155,7 @@ function readableError(error: unknown): string {
   selector: 'app-workspace',
   imports: [
     DecimalPipe,
+    FormsModule,
     NgTemplateOutlet,
     MatCheckboxModule,
     MatIconModule,
@@ -161,6 +174,7 @@ export class Workspace implements AfterViewInit, OnDestroy {
   private readonly initialLoad = loadMortgages(localStorage);
   readonly mortgages = signal(this.initialLoad.mortgages);
   readonly activeView = signal<ViewName>('dashboard');
+  readonly sidebarCollapsed = signal(false);
   readonly selectedIds = signal(
     this.mortgages()
       .slice(0, 2)
@@ -169,6 +183,32 @@ export class Workspace implements AfterViewInit, OnDestroy {
       ),
   );
   readonly selectedScenarioId = signal(this.mortgages()[0]?.scenarios[0]?.id ?? '');
+  readonly contractedMortgageId = signal(
+    this.mortgages().find((mortgage) => mortgage.contractedTracking)?.id ?? null,
+  );
+  readonly contractedMortgages = computed(() =>
+    this.mortgages().filter((mortgage) => mortgage.contractedTracking),
+  );
+  readonly contractedDetail = computed(() => {
+    const mortgage = this.contractedMortgages().find(
+      (item) => item.id === this.contractedMortgageId(),
+    );
+    const tracking = mortgage?.contractedTracking;
+    const scenario = mortgage?.scenarios.find((item) => item.id === tracking?.scenarioId);
+    if (!mortgage || !scenario) return null;
+    return {
+      mortgage,
+      scenario,
+      result: calculateContractedMortgage(mortgage, scenario),
+    };
+  });
+  readonly contractedDialog = signal<ContractedDialog | null>(null);
+  contractedAmortizationDraft = {
+    name: '',
+    amount: 1000,
+    reductionType: 'payment' as 'payment' | 'term',
+  };
+  contractedVerificationAmount = 0;
   readonly status = signal(
     this.initialLoad.notice ?? 'Tus datos se guardan automáticamente en este dispositivo.',
   );
@@ -386,6 +426,108 @@ export class Workspace implements AfterViewInit, OnDestroy {
     void this.router.navigateByUrl(`/${view}`);
   }
 
+  toggleSidebar(): void {
+    this.sidebarCollapsed.update((collapsed) => !collapsed);
+  }
+
+  openContractedMortgage(mortgage: Mortgage): void {
+    if (!mortgage.contractedTracking) return;
+    this.contractedMortgageId.set(mortgage.id);
+    this.setView('contracted');
+  }
+
+  contractedMonthLabel(month: number): string {
+    const firstPaymentDate = this.contractedDetail()?.mortgage.contractedTracking?.firstPaymentDate;
+    if (!firstPaymentDate) return `Mes ${month}`;
+    const [year, monthOfYear] = firstPaymentDate.split('-').map(Number);
+    return new Intl.DateTimeFormat('es-ES', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(year, monthOfYear - 1 + month - 1, 1)));
+  }
+
+  contractedDetailRow(month: number) {
+    return this.contractedDetail()?.result.rows.find((row) => row.month === month) ?? null;
+  }
+
+  contractedRecurringAt(month: number): Amortization[] {
+    const detail = this.contractedDetail();
+    return (
+      detail?.scenario.amortizations.filter(
+        (item) =>
+          item.active &&
+          item.type === 'recurring' &&
+          month >= item.month &&
+          month <= (item.endMonth ?? Infinity) &&
+          item.frequencyMonths !== undefined &&
+          item.frequencyMonths > 0 &&
+          (month - item.month) % item.frequencyMonths === 0,
+      ) ?? []
+    );
+  }
+
+  contractedOccurrence(amortizationId: string, month: number) {
+    return this.contractedDetail()?.mortgage.contractedTracking?.verifiedAmortizations.find(
+      (item) => item.amortizationId === amortizationId && item.month === month,
+    );
+  }
+
+  contractedForecast(month: number, amortizationId: string): number {
+    return (
+      this.contractedDetailRow(month)?.amortizationEvents.find(
+        (event) => event.id === amortizationId,
+      )?.amount ?? 0
+    );
+  }
+
+  openContractedDetails(month: number): void {
+    this.contractedDialog.set({ kind: 'details', month });
+  }
+
+  openContractedAmortization(month: number): void {
+    this.contractedAmortizationDraft = {
+      name: '',
+      amount: 1000,
+      reductionType: 'payment',
+    };
+    this.contractedDialog.set({ kind: 'add', month });
+  }
+
+  openContractedVerification(month: number, amortizationId: string): void {
+    const forecast = this.contractedForecast(month, amortizationId);
+    if (forecast <= 0) {
+      this.status.set('No hay una amortización prevista para verificar en este mes.');
+      return;
+    }
+    this.contractedVerificationAmount = forecast;
+    this.contractedDialog.set({ kind: 'verify', month, amortizationId });
+  }
+
+  closeContractedDialog(): void {
+    this.contractedDialog.set(null);
+  }
+
+  saveContractedDialog(): void {
+    const dialog = this.contractedDialog();
+    if (!dialog || dialog.kind === 'details') return;
+    const detail = this.contractedDetail();
+    if (!detail) {
+      this.status.set('Selecciona una hipoteca contratada para continuar.');
+      return;
+    }
+    const saved =
+      dialog.kind === 'add'
+        ? this.saveContractedAmortization(detail.mortgage, detail.scenario, dialog.month)
+        : this.saveContractedVerification(
+            detail.mortgage,
+            detail.scenario,
+            dialog.month,
+            dialog.amortizationId,
+          );
+    if (saved) this.closeContractedDialog();
+  }
+
   openNewMortgage(): void {
     this.draft = emptyMortgage();
     this.selectedScenarioId.set(this.draft.scenarios[0].id);
@@ -407,6 +549,13 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   saveMortgage(): void {
+    const original = this.mortgages().find((mortgage) => mortgage.id === this.draft.id);
+    if (original?.contractedTracking && this.contractTermsChanged(original, this.draft)) {
+      this.status.set(
+        'No se pueden modificar las condiciones de una hipoteca contratada. Duplica la oferta para crear una variante.',
+      );
+      return;
+    }
     const error = validateMortgage(this.draft);
     if (error) {
       this.status.set(error);
@@ -428,6 +577,122 @@ export class Workspace implements AfterViewInit, OnDestroy {
     this.editingId.set(saved.id);
     this.status.set('Oferta guardada.');
     this.commitChanges({ kind: 'upsert', mortgage: saved });
+  }
+
+  private saveContractedAmortization(
+    mortgage: Mortgage,
+    scenario: Scenario,
+    month: number,
+  ): boolean {
+    const amount = Math.round(this.contractedAmortizationDraft.amount * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      this.status.set('El importe de la amortización debe ser mayor que 0.');
+      return false;
+    }
+    const amortization: Amortization = {
+      id: createId(),
+      name: this.contractedAmortizationDraft.name.trim() || `Amortización del mes ${month}`,
+      active: true,
+      type: 'single',
+      reductionType: this.contractedAmortizationDraft.reductionType,
+      amount,
+      month,
+    };
+    const updated: Mortgage = {
+      ...mortgage,
+      scenarios: mortgage.scenarios.map((item) =>
+        item.id === scenario.id
+          ? { ...item, amortizations: [...item.amortizations, amortization] }
+          : item,
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    return this.persistContractedMortgage(updated, 'Amortización añadida al calendario.');
+  }
+
+  private saveContractedVerification(
+    mortgage: Mortgage,
+    scenario: Scenario,
+    month: number,
+    amortizationId: string,
+  ): boolean {
+    const amount = Math.round(this.contractedVerificationAmount * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      this.status.set('El importe real debe ser mayor que 0.');
+      return false;
+    }
+    const amortization = scenario.amortizations.find((item) => item.id === amortizationId);
+    if (!amortization || amortization.type !== 'recurring') {
+      this.status.set('La amortización periódica ya no está disponible.');
+      return false;
+    }
+    const withoutOccurrence: Scenario = {
+      ...scenario,
+      amortizations: scenario.amortizations.map((item) =>
+        item.id === amortizationId ? { ...item, active: false } : item,
+      ),
+    };
+    const available = calculateContractedMortgage(mortgage, withoutOccurrence).rows.find(
+      (row) => row.month === month,
+    )?.remainingCapital;
+    if (available === undefined || Math.round(amount * 100) > Math.round(available * 100)) {
+      this.status.set('El importe real supera el capital disponible para amortizar ese mes.');
+      return false;
+    }
+
+    const tracking = mortgage.contractedTracking!;
+    const contractedTracking = verifyAmortizationOccurrence(
+      tracking,
+      amortizationId,
+      month,
+      amount,
+    );
+    const updated: Mortgage = {
+      ...mortgage,
+      contractedTracking,
+      updatedAt: new Date().toISOString(),
+    };
+    const hasPendingLaterOccurrence = contractedTracking.verifiedAmortizations.some(
+      (item) => item.month > month && item.status === 'pending',
+    );
+    return this.persistContractedMortgage(
+      updated,
+      hasPendingLaterOccurrence
+        ? 'Amortización verificada. Las verificaciones posteriores quedan pendientes de reconfirmación.'
+        : 'Amortización verificada.',
+    );
+  }
+
+  private persistContractedMortgage(mortgage: Mortgage, message: string): boolean {
+    const error = validateMortgage(mortgage);
+    if (error) {
+      this.status.set(error);
+      return false;
+    }
+    this.mortgages.update((items) =>
+      items.map((item) => (item.id === mortgage.id ? mortgage : item)),
+    );
+    if (this.draft.id === mortgage.id) this.draft = structuredClone(mortgage);
+    this.status.set(message);
+    this.commitChanges({ kind: 'upsert', mortgage });
+    return true;
+  }
+
+  private contractTermsChanged(original: Mortgage, updated: Mortgage): boolean {
+    const previousTracking = original.contractedTracking;
+    const currentTracking = updated.contractedTracking;
+    if (!previousTracking) return false;
+    if (!currentTracking) return true;
+    return (
+      original.amount !== updated.amount ||
+      original.years !== updated.years ||
+      original.rateType !== updated.rateType ||
+      original.interestRate !== updated.interestRate ||
+      JSON.stringify(original.cancellationFees) !== JSON.stringify(updated.cancellationFees) ||
+      previousTracking.scenarioId !== currentTracking.scenarioId ||
+      previousTracking.signingDate !== currentTracking.signingDate ||
+      previousTracking.firstPaymentDate !== currentTracking.firstPaymentDate
+    );
   }
 
   activeScenario(): Scenario | null {
@@ -483,6 +748,35 @@ export class Workspace implements AfterViewInit, OnDestroy {
     this.selectedScenarioId.set(copy.id);
   }
 
+  duplicateMortgage(mortgage: Mortgage): void {
+    const scenarioIds = new Map(mortgage.scenarios.map((scenario) => [scenario.id, createId()]));
+    const copy: Mortgage = {
+      ...structuredClone(mortgage),
+      id: createId(),
+      name: `${mortgage.name} (copia)`,
+      scenarios: mortgage.scenarios.map((scenario) => ({
+        ...structuredClone(scenario),
+        id: scenarioIds.get(scenario.id)!,
+        bonuses: scenario.bonuses.map((bonus) => ({ ...structuredClone(bonus), id: createId() })),
+        amortizations: scenario.amortizations.map((item) => ({
+          ...structuredClone(item),
+          id: createId(),
+        })),
+      })),
+    };
+    delete copy.contractedTracking;
+    this.draft = copy;
+    this.selectedScenarioId.set(
+      scenarioIds.get(mortgage.contractedTracking?.scenarioId ?? '') ??
+        copy.scenarios[0]?.id ??
+        '',
+    );
+    this.editingId.set(null);
+    this.setView('mortgages');
+    this.status.set('Copia independiente creada. Guarda la oferta para conservarla.');
+    this.refreshCharts();
+  }
+
   renameScenario(): void {
     const selected = this.activeScenario();
     if (!selected) return;
@@ -501,6 +795,10 @@ export class Workspace implements AfterViewInit, OnDestroy {
   deleteScenario(): void {
     const selected = this.activeScenario();
     if (!selected) return;
+    if (this.draft.contractedTracking?.scenarioId === selected.id) {
+      this.status.set('No se puede eliminar el escenario contratado.');
+      return;
+    }
     if (this.draft.scenarios.length <= 1) {
       this.status.set('La hipoteca debe tener al menos un escenario.');
       return;
@@ -656,7 +954,9 @@ export class Workspace implements AfterViewInit, OnDestroy {
 
   private viewFromUrl(): ViewName {
     const segment = this.router.url.split('?')[0].split('/').filter(Boolean)[0];
-    return segment === 'mortgages' || segment === 'comparison' ? segment : 'dashboard';
+    return segment === 'mortgages' || segment === 'comparison' || segment === 'contracted'
+      ? segment
+      : 'dashboard';
   }
 
   private lowest(key: ResultKey): ScenarioResult | null {

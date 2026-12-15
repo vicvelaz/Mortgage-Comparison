@@ -1,5 +1,11 @@
-import { aggregatePaymentBreakdown } from './amortization-schedule';
-import { calculateMortgage } from '../../../domain/mortgage/mortgage-calculator';
+import {
+  aggregatePaymentBreakdown,
+  AmortizationScheduleComponent,
+} from './amortization-schedule';
+import {
+  calculateContractedMortgage,
+  calculateMortgage,
+} from '../../../domain/mortgage/mortgage-calculator';
 import type { Mortgage, Scenario } from '../../../domain/mortgage/mortgage.model';
 
 function mortgage(
@@ -114,5 +120,55 @@ describe('payment breakdown', () => {
       principal: Math.round(rows[13].principal * 100) / 100,
       extraPayment: Math.round(rows[13].extraPayment * 100) / 100,
     });
+  });
+
+  it('aggregates contracted prorated bonus costs exactly and omits the series for total-only costs', () => {
+    const scenarioWithBonus = scenario({
+      bonuses: [
+        {
+          id: 'salary',
+          name: 'Nómina',
+          active: true,
+          interestReduction: 0.2,
+          annualCost: 120,
+          intervals: [{ startMonth: 1, endMonth: 12 }],
+          prorateCost: true,
+        },
+      ],
+    });
+    const offer = {
+      ...mortgage('contracted', 100000, 1, 3, scenarioWithBonus),
+      contractedTracking: {
+        scenarioId: scenarioWithBonus.id,
+        signingDate: '2025-03-05',
+        firstPaymentDate: '2025-04-01',
+        verifiedAmortizations: [],
+      },
+    };
+    const result = calculateContractedMortgage(offer, scenarioWithBonus);
+    const annual = aggregatePaymentBreakdown(result.rows, 'annual');
+    const monthly = aggregatePaymentBreakdown(result.rows, 'monthly');
+    const chart = new AmortizationScheduleComponent();
+    chart.detail = { mortgage: offer, scenario: scenarioWithBonus, result };
+
+    expect(annual[0].bonusCost).toBe(sumCents(...result.rows.map((row) => row.bonusCost)));
+    expect(monthly.map((item) => item.bonusCost)).toEqual(result.rows.map((row) => row.bonusCost));
+    expect(chart.showProratedBonusCosts()).toBe(true);
+
+    const totalOnlyScenario = {
+      ...scenarioWithBonus,
+      bonuses: scenarioWithBonus.bonuses.map((bonus) => ({ ...bonus, prorateCost: false })),
+    };
+    const totalOnlyResult = calculateContractedMortgage(offer, totalOnlyScenario);
+    chart.detail = { mortgage: offer, scenario: totalOnlyScenario, result: totalOnlyResult };
+    expect(aggregatePaymentBreakdown(totalOnlyResult.rows, 'annual')[0].bonusCost).toBe(0);
+    expect(chart.showProratedBonusCosts()).toBe(false);
+
+    chart.detail = {
+      mortgage: { ...offer, contractedTracking: undefined },
+      scenario: scenarioWithBonus,
+      result,
+    };
+    expect(chart.showProratedBonusCosts()).toBe(false);
   });
 });

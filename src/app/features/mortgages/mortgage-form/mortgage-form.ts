@@ -1,5 +1,12 @@
 import { DecimalPipe } from '@angular/common';
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnChanges,
+  Output,
+  SimpleChanges,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
@@ -10,6 +17,8 @@ import {
 } from '../../../domain/mortgage/mortgage-calculator';
 import type {
   Amortization,
+  Bonus,
+  BonusInterval,
   CancellationFees,
   FeeTier,
   Mortgage,
@@ -39,20 +48,32 @@ const amortizationColors = ['#dcc084', '#8bbde0', '#8fc8aa', '#ee9c96', '#c7a6c9
   imports: [DecimalPipe, FormsModule, MatCheckboxModule, MatIconModule],
   templateUrl: './mortgage-form.html',
 })
-export class MortgageFormComponent {
+export class MortgageFormComponent implements OnChanges {
   @Input({ required: true }) draft!: Mortgage;
   @Input({ required: true }) scenario!: Scenario;
   @Input() editingId: string | null = null;
   @Output() saveRequested = new EventEmitter<void>();
   @Output() notify = new EventEmitter<string>();
 
-  bonusDraft = {
+  contractScenarioIdDraft = '';
+  contractDatesDraft = { signingDate: '', firstPaymentDate: '' };
+  bonusDraft: {
+    name: string;
+    interestReduction: number;
+    annualCost: number;
+    startMonth: number;
+    endMonth: number | null;
+    prorateCost?: boolean;
+  } = {
     name: '',
     interestReduction: 0.2,
     annualCost: 0,
     startMonth: 1,
     endMonth: null as number | null,
+    prorateCost: true,
   };
+  bonusIntervalsDraft: { startMonth: number; endMonth: number | null }[] = [];
+  editingBonusId: string | null = null;
   amortizationDraft = {
     name: '',
     type: 'single' as 'single' | 'recurring',
@@ -69,6 +90,127 @@ export class MortgageFormComponent {
   };
 
   private draftCache: { snapshot: string; result: MortgageResult | null } | null = null;
+
+  ngOnChanges(changes: SimpleChanges = {}): void {
+    const tracking = this.draft?.contractedTracking;
+    this.contractScenarioIdDraft = tracking?.scenarioId ?? this.scenario?.id ?? '';
+    this.contractDatesDraft = {
+      signingDate: tracking?.signingDate ?? '',
+      firstPaymentDate: tracking?.firstPaymentDate ?? '',
+    };
+    if (changes['scenario'] && !changes['scenario'].firstChange) this.cancelBonusEdit();
+  }
+
+  contractedScenarioName(): string {
+    return (
+      this.draft.scenarios.find(
+        (scenario) => scenario.id === this.draft.contractedTracking?.scenarioId,
+      )?.name ?? 'Escenario no disponible'
+    );
+  }
+
+  markScenarioAsContracted(): void {
+    const { signingDate, firstPaymentDate } = this.contractDatesDraft;
+    if (!this.draft.scenarios.some((item) => item.id === this.contractScenarioIdDraft)) {
+      this.notify.emit('Selecciona un escenario válido para el seguimiento.');
+      return;
+    }
+    if (!signingDate || !firstPaymentDate) {
+      this.notify.emit('Indica la fecha de firma y la fecha de la primera cuota.');
+      return;
+    }
+    if (firstPaymentDate < signingDate) {
+      this.notify.emit('La fecha de la primera cuota no puede ser anterior a la fecha de firma.');
+      return;
+    }
+    this.draft.contractedTracking = {
+      scenarioId: this.contractScenarioIdDraft,
+      signingDate,
+      firstPaymentDate,
+      verifiedAmortizations: [],
+    };
+    this.notify.emit('Hipoteca marcada como contratada. Guarda la oferta para conservar el cambio.');
+  }
+
+  bonusIntervals(bonus: Bonus): BonusInterval[] {
+    return (
+      bonus.intervals ?? [
+        {
+          startMonth: bonus.startMonth ?? 1,
+          ...(bonus.endMonth !== undefined ? { endMonth: bonus.endMonth } : {}),
+        },
+      ]
+    );
+  }
+
+  bonusIntervalLabel(bonus: Bonus): string {
+    return this.bonusIntervals(bonus)
+      .map(
+        (interval) =>
+          `${this.monthLabel(interval.startMonth)}–${interval.endMonth === undefined ? 'Fin' : this.monthLabel(interval.endMonth)}`,
+      )
+      .join(', ');
+  }
+
+  monthLabel(month: number): string {
+    const firstPaymentDate = this.draft.contractedTracking?.firstPaymentDate;
+    if (!firstPaymentDate) return `Mes ${month}`;
+    const [year, monthOfYear] = firstPaymentDate.split('-').map(Number);
+    const date = new Date(Date.UTC(year, monthOfYear - 1 + month - 1, 1));
+    return new Intl.DateTimeFormat('es-ES', {
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(date);
+  }
+
+  addBonusInterval(): void {
+    if (this.bonusIntervalsDraft.length === 0) {
+      if (this.bonusDraft.endMonth === null) {
+        this.notify.emit('Indica un mes final antes de añadir otro intervalo.');
+        return;
+      }
+      this.bonusIntervalsDraft = [
+        { startMonth: this.bonusDraft.startMonth, endMonth: this.bonusDraft.endMonth },
+        { startMonth: this.bonusDraft.endMonth + 1, endMonth: null },
+      ];
+      return;
+    }
+    const lastInterval = this.bonusIntervalsDraft[this.bonusIntervalsDraft.length - 1];
+    if (lastInterval.endMonth === null) {
+      this.notify.emit('Indica un mes final en el último intervalo antes de añadir otro.');
+      return;
+    }
+    this.bonusIntervalsDraft = [
+      ...this.bonusIntervalsDraft,
+      { startMonth: lastInterval.endMonth + 1, endMonth: null },
+    ];
+  }
+
+  removeBonusInterval(index: number): void {
+    if (this.bonusIntervalsDraft.length <= 1) return;
+    this.bonusIntervalsDraft = this.bonusIntervalsDraft.filter(
+      (_interval, intervalIndex) => intervalIndex !== index,
+    );
+  }
+
+  setBonusIntervalField(
+    index: number,
+    field: 'startMonth' | 'endMonth',
+    event: Event,
+  ): void {
+    if (!(event.currentTarget instanceof HTMLInputElement)) return;
+    const input = event.currentTarget;
+    const value =
+      field === 'endMonth' && input.value === ''
+        ? null
+        : Number.isFinite(input.valueAsNumber)
+          ? input.valueAsNumber
+          : 0;
+    this.bonusIntervalsDraft = this.bonusIntervalsDraft.map((interval, intervalIndex) =>
+      intervalIndex === index ? { ...interval, [field]: value } : interval,
+    );
+  }
 
   currency(value: number): string {
     return currencyFormatter.format(value);
@@ -154,13 +296,24 @@ export class MortgageFormComponent {
 
   addBonus(): void {
     const bonus = this.bonusDraft;
-    const endMonth = bonus.endMonth ?? undefined;
+    const intervals =
+      this.bonusIntervalsDraft.length > 0
+        ? this.bonusIntervalsDraft.map((interval) => ({
+            startMonth: interval.startMonth,
+            ...(interval.endMonth !== null ? { endMonth: interval.endMonth } : {}),
+          }))
+        : [
+            {
+              startMonth: bonus.startMonth,
+              ...(bonus.endMonth !== null ? { endMonth: bonus.endMonth } : {}),
+            },
+          ];
     const error = validateBonus({
       name: bonus.name,
       interestReduction: bonus.interestReduction,
       annualCost: bonus.annualCost,
-      startMonth: bonus.startMonth,
-      endMonth,
+      intervals,
+      prorateCost: bonus.prorateCost ?? true,
     });
     if (error) {
       this.notify.emit(error);
@@ -168,30 +321,47 @@ export class MortgageFormComponent {
     }
     const candidate: Scenario = {
       ...this.scenario,
-      bonuses: [
-        ...this.scenario.bonuses,
-        {
-          id: createId(),
-          name: bonus.name.trim(),
-          active: true,
-          interestReduction: bonus.interestReduction,
-          annualCost: bonus.annualCost,
-          startMonth: bonus.startMonth,
-          ...(endMonth !== undefined ? { endMonth } : {}),
-        },
-      ],
+      bonuses: this.editingBonusId
+        ? this.scenario.bonuses.map((item) =>
+            item.id === this.editingBonusId
+              ? this.bonusValue(bonus, intervals, item.id, item.active)
+              : item,
+          )
+        : [
+            ...this.scenario.bonuses,
+            this.bonusValue(bonus, intervals, createId(), true),
+          ],
     };
     if (!this.updateScenario(candidate)) return;
+    this.resetBonusDraft();
+  }
+
+  editBonus(id: string): void {
+    const bonus = this.scenario.bonuses.find((item) => item.id === id);
+    if (!bonus) return;
+    const intervals = this.bonusIntervals(bonus);
+    const firstInterval = intervals[0];
+    this.editingBonusId = bonus.id;
     this.bonusDraft = {
-      name: '',
-      interestReduction: 0.2,
-      annualCost: 0,
-      startMonth: 1,
-      endMonth: null,
+      name: bonus.name,
+      interestReduction: bonus.interestReduction,
+      annualCost: bonus.annualCost,
+      startMonth: firstInterval.startMonth,
+      endMonth: firstInterval.endMonth ?? null,
+      prorateCost: bonus.prorateCost ?? true,
     };
+    this.bonusIntervalsDraft = intervals.map((interval) => ({
+      startMonth: interval.startMonth,
+      endMonth: interval.endMonth ?? null,
+    }));
+  }
+
+  cancelBonusEdit(): void {
+    this.resetBonusDraft();
   }
 
   removeBonus(id: string): void {
+    if (this.editingBonusId === id) this.resetBonusDraft();
     this.updateScenario({
       ...this.scenario,
       bonuses: this.scenario.bonuses.filter((bonus) => bonus.id !== id),
@@ -205,6 +375,39 @@ export class MortgageFormComponent {
         bonus.id === id ? { ...bonus, active } : bonus,
       ),
     });
+  }
+
+  private bonusValue(
+    bonus: typeof this.bonusDraft,
+    intervals: BonusInterval[],
+    id: string,
+    active: boolean,
+  ): Bonus {
+    const firstInterval = intervals[0];
+    return {
+      id,
+      name: bonus.name.trim(),
+      active,
+      interestReduction: bonus.interestReduction,
+      annualCost: bonus.annualCost,
+      intervals,
+      prorateCost: bonus.prorateCost ?? true,
+      startMonth: firstInterval.startMonth,
+      ...(firstInterval.endMonth !== undefined ? { endMonth: firstInterval.endMonth } : {}),
+    };
+  }
+
+  private resetBonusDraft(): void {
+    this.editingBonusId = null;
+    this.bonusDraft = {
+      name: '',
+      interestReduction: 0.2,
+      annualCost: 0,
+      startMonth: 1,
+      endMonth: null,
+      prorateCost: true,
+    };
+    this.bonusIntervalsDraft = [];
   }
 
   setMonthlyBudgetEnabled(event: Event): void {

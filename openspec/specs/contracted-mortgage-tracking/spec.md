@@ -1,14 +1,16 @@
-# Spec Delta
+# contracted-mortgage-tracking Specification
 
 ## Purpose
 
 Permite seguir una hipoteca contratada, distinguir las previsiones de los pagos reales y consultar la evolución de sus costes.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Hipotecas contratadas
 
 El sistema SHALL permitir marcar hipotecas como contratadas y mostrarlas en una vista propia accesible desde la navegación lateral. «Favorita» y «contratada» SHALL representar un único estado, no dos estados independientes.
+
+Cada hipoteca contratada SHALL identificar un único escenario contratado, distinto de sus escenarios de comparación.
 
 #### Scenario: Marcar una hipoteca
 
@@ -22,7 +24,7 @@ El sistema SHALL permitir marcar hipotecas como contratadas y mostrarlas en una 
 
 ### Requirement: Protección de condiciones contractuales
 
-El sistema SHALL impedir editar los campos correspondientes a condiciones contractuales de una hipoteca contratada y SHALL permitir duplicar la oferta para modificar la copia y marcarla como contratada.
+El sistema SHALL impedir editar el capital, el plazo, la modalidad y el tipo de interés, las comisiones de cancelación y las fechas del contrato de una hipoteca contratada. SHALL permitir editar sus datos descriptivos y configuración de seguimiento, y duplicar la oferta para modificar la copia y marcarla como contratada.
 
 #### Scenario: Modificar condiciones pactadas
 
@@ -36,7 +38,7 @@ El sistema SHALL impedir editar los campos correspondientes a condiciones contra
 
 ### Requirement: Fecha de firma para el seguimiento
 
-El seguimiento SHALL usar la fecha real de firma en lugar de una fecha estimada y mostrar la correspondencia entre los meses de la hipoteca y fechas reales al elegir los intervalos de bonificación.
+El seguimiento SHALL registrar la fecha real de firma y la fecha de la primera cuota en lugar de usar una fecha estimada. El mes 1 SHALL corresponder al mes natural de la primera cuota y el sistema SHALL mostrar las fechas reales correspondientes a los meses al elegir intervalos de bonificación.
 
 #### Scenario: Seleccionar un intervalo de bonificación
 
@@ -45,7 +47,7 @@ El seguimiento SHALL usar la fecha real de firma en lugar de una fecha estimada 
 
 ### Requirement: Intervalos de activación de bonificaciones
 
-El sistema SHALL permitir modificar las bonificaciones de una hipoteca contratada y definir más de un intervalo de activación para cada una.
+El sistema SHALL permitir modificar las bonificaciones de una hipoteca contratada y definir más de un intervalo inclusivo de meses para cada una. Cada bonificación SHALL poder indicar si su coste se prorratea mensualmente.
 
 #### Scenario: Bonificación con dos intervalos
 
@@ -68,7 +70,7 @@ El sistema SHALL permitir elegir si el coste de las bonificaciones se prorratea 
 
 ### Requirement: Coste de bonificaciones no prorrateado
 
-Cuando el coste no se prorratea, el sistema SHALL incluirlo en el coste total, no asignarlo a mensualidades ni incluirlo en la TAE y SHALL indicar explícitamente esta exclusión.
+Cuando el coste no se prorratea, el sistema SHALL acumular en el coste total el coste proporcional a los meses activos, no asignarlo a mensualidades ni incluirlo en la TAE y SHALL indicar explícitamente esta exclusión.
 
 #### Scenario: Gasto sin prorratear
 
@@ -146,7 +148,7 @@ El sistema SHALL permitir verificar desde la fila mensual las amortizaciones per
 
 ### Requirement: Revalidación de meses posteriores
 
-El sistema SHALL recalcular los valores posteriores cuando se modifica una amortización verificada y SHALL marcar como pendientes de nueva validación las verificaciones de meses posteriores.
+El sistema SHALL recalcular los valores posteriores cuando se modifica una amortización verificada y SHALL conservar el importe registrado, pero marcar como pendientes de nueva validación las verificaciones de meses posteriores. Una verificación pendiente SHALL seguir visible, pero no SHALL contarse como verificada hasta que se confirme de nuevo.
 
 #### Scenario: Corregir el mes 10
 
@@ -155,7 +157,7 @@ El sistema SHALL recalcular los valores posteriores cuando se modifica una amort
 
 ### Requirement: Amortización periódica por esfuerzo
 
-El sistema SHALL permitir configurar una amortización periódica por esfuerzo con un importe mensual objetivo. En cada ocurrencia SHALL calcular el extra a partir de la diferencia con la cuota ordinaria e incluir la comisión de amortización dentro del límite de esfuerzo.
+El sistema SHALL permitir configurar una amortización periódica por esfuerzo con un importe mensual objetivo. En cada ocurrencia SHALL calcular el extra a partir de la diferencia con la cuota ordinaria e incluir la comisión de esa ocurrencia dentro del límite de esfuerzo. Otras amortizaciones y la cantidad mensual dedicada SHALL conservar su comportamiento independiente.
 
 #### Scenario: Esfuerzo sin comisión
 

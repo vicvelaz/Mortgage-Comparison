@@ -1,9 +1,16 @@
+export interface BonusInterval {
+  startMonth: number;
+  endMonth?: number;
+}
+
 export interface Bonus {
   id: string;
   name: string;
   active: boolean;
   interestReduction: number;
   annualCost: number;
+  intervals?: BonusInterval[];
+  prorateCost?: boolean;
   startMonth?: number;
   endMonth?: number;
 }
@@ -17,6 +24,8 @@ export interface Amortization {
   amount: number;
   month: number;
   frequencyMonths?: number;
+  endMonth?: number;
+  calculationMode?: 'fixed' | 'effort';
 }
 
 export interface FeeTier {
@@ -44,6 +53,7 @@ export interface AmortizationEvent {
   amount: number;
   fee: number;
   totalCancellation: boolean;
+  verified?: boolean;
 }
 
 export interface Scenario {
@@ -65,8 +75,23 @@ export interface Mortgage {
   rateType: 'fixed' | 'variable';
   cancellationFees: CancellationFees;
   startDate?: string;
+  contractedTracking?: ContractedTracking;
   scenarios: Scenario[];
   updatedAt: string;
+}
+
+export interface ContractedTracking {
+  scenarioId: string;
+  signingDate: string;
+  firstPaymentDate: string;
+  verifiedAmortizations: VerifiedAmortization[];
+}
+
+export interface VerifiedAmortization {
+  amortizationId: string;
+  month: number;
+  amount: number;
+  status: 'verified' | 'pending';
 }
 
 export interface AmortizationRow {
@@ -76,6 +101,7 @@ export interface AmortizationRow {
   principal: number;
   extraPayment: number;
   fee: number;
+  bonusCost: number;
   amortizationEvents: AmortizationEvent[];
   remainingCapital: number;
   cumulativeInterest: number;
@@ -87,6 +113,7 @@ export interface MortgageResult {
   firstPayment: number;
   totalInterest: number;
   bonusCost: number;
+  totalOnlyBonusCost: number;
   amortizationFees: number;
   totalCost: number;
   remainingCapital: number;

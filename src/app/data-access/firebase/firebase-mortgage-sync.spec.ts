@@ -196,6 +196,7 @@ describe('FirebaseMortgageSyncService', () => {
     await vi.waitFor(() => {
       expect(service.status().kind).toBe('pending');
     });
+
     const cacheKey = storage.entries().find(([key]) => key.includes(':user:uid-one'))?.[0];
     const queueKey = storage.entries().find(([key]) => key.includes(':pending:uid-one'))?.[0];
     expect(cacheKey).toBeDefined();
@@ -223,6 +224,42 @@ describe('FirebaseMortgageSyncService', () => {
       expect(restarted.status().kind).toBe('synced');
     });
     expect(storage.getItem(queueKey!)).toBeNull();
+  });
+
+  it('preserves contracted tracking in the per-account cache and pending upload queue', async () => {
+    const storage = new MemoryStorage();
+    const remote = new FakeMortgageRemoteStore();
+    remote.fail = true;
+    const service = new FirebaseMortgageSyncService(remote, storage as unknown as Storage);
+    const offer = mortgage('tracked', '2026-01-02T10:00:00.000Z');
+    offer.scenarios[0].amortizations = [
+      {
+        id: 'recurring',
+        name: 'Extra anual',
+        active: true,
+        type: 'recurring',
+        reductionType: 'term',
+        amount: 1000,
+        month: 12,
+        frequencyMonths: 12,
+      },
+    ];
+    offer.contractedTracking = {
+      scenarioId: offer.scenarios[0].id,
+      signingDate: '2026-01-15',
+      firstPaymentDate: '2026-02-01',
+      verifiedAmortizations: [
+        { amortizationId: 'recurring', month: 12, amount: 1250, status: 'verified' },
+      ],
+    };
+
+    service.activate('tracked-user', [], [], () => undefined);
+    service.recordUpsert('tracked-user', offer, [offer]);
+
+    expect(service.readCache('tracked-user')).toEqual([offer]);
+    expect(service.pendingOperations('tracked-user')).toEqual([
+      { operationId: expect.any(String), kind: 'upsert', mortgage: offer },
+    ]);
   });
 
   it('retains the newest pending upsert when an older remote version arrives', async () => {

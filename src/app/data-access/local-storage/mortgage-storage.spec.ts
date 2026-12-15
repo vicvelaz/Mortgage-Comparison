@@ -163,9 +163,59 @@ describe('mortgage-storage: ida y vuelta de exportación (F5)', () => {
     }
   });
 
-  it('siempre exporta la versión 2', () => {
+  it('exporta el formato v3 y conserva los datos nuevos de seguimiento', () => {
+    const tracked: Mortgage = {
+      ...base,
+      scenarios: [
+        {
+          ...base.scenarios[0],
+          bonuses: [
+            {
+              ...base.scenarios[0].bonuses[0],
+              intervals: [{ startMonth: 1, endMonth: 6 }, { startMonth: 13, endMonth: 24 }],
+              prorateCost: false,
+            },
+          ],
+          amortizations: [
+            {
+              ...base.scenarios[0].amortizations[1],
+              endMonth: 120,
+              calculationMode: 'effort',
+            },
+          ],
+        },
+      ],
+      contractedTracking: {
+        scenarioId: 'scenario-1',
+        signingDate: '2026-01-15',
+        firstPaymentDate: '2026-02-01',
+        verifiedAmortizations: [
+          { amortizationId: 'a2', month: 12, amount: 1250, status: 'verified' },
+        ],
+      },
+    };
+
+    expect(JSON.parse(serializeMortgages([tracked]))).toMatchObject({
+      schemaVersion: 3,
+      mortgages: [tracked],
+    });
+    expect(parseMortgageFile(serializeMortgages([tracked]))).toEqual({
+      ok: true,
+      value: [tracked],
+    });
+  });
+
+  it('sigue importando ofertas v2 sin alterar sus campos ni resultados', () => {
+    const oldVersionTwo = { ...base };
+
+    const result = parseMortgageFile(JSON.stringify({ schemaVersion: 2, mortgages: [oldVersionTwo] }));
+
+    expect(result).toEqual({ ok: true, value: [base] });
+  });
+
+  it('siempre exporta la versión 3', () => {
     expect(JSON.parse(serializeMortgages([base]))).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
       mortgages: [base],
     });
   });
@@ -300,7 +350,7 @@ describe('mortgage-storage: carga desde localStorage (F6)', () => {
       bonuses: legacyBase.bonuses,
       amortizations: legacyBase.amortizations,
     });
-    expect(JSON.parse(storage.data.get(STORAGE_KEY)!)).toMatchObject({ schemaVersion: 2 });
+    expect(JSON.parse(storage.data.get(STORAGE_KEY)!)).toMatchObject({ schemaVersion: 3 });
     expect(storage.data.get(LEGACY_BACKUP_KEY)).toBe(raw);
     expect(storage.data.get(LEGACY_STORAGE_KEY)).toBe(raw);
     expect(calculateMortgage(base, base.scenarios[0])).toEqual(

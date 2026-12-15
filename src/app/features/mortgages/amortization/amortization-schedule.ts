@@ -27,7 +27,7 @@ import { ChartViewportComponent } from '../../../shared/chart-viewport/chart-vie
 
 Chart.register(BarController, BarElement, CategoryScale, Legend, LinearScale, Tooltip);
 
-const chartColors = ['#dcc084', '#8bbde0', '#8fc8aa'];
+const chartColors = ['#dcc084', '#8bbde0', '#8fc8aa', '#ee9c96'];
 const amortizationColors = ['#dcc084', '#8bbde0', '#8fc8aa', '#ee9c96', '#c7a6c9', '#aeb8c4'];
 const currencyFormatter = new Intl.NumberFormat('es-ES', {
   style: 'currency',
@@ -47,6 +47,7 @@ export interface PaymentBreakdownPeriod {
   interest: number;
   principal: number;
   extraPayment: number;
+  bonusCost: number;
 }
 
 export function aggregatePaymentBreakdown(
@@ -64,6 +65,7 @@ export function aggregatePaymentBreakdown(
     interest: sumCents(chunk.map((row) => row.interest)),
     principal: sumCents(chunk.map((row) => row.principal)),
     extraPayment: sumCents(chunk.map((row) => row.extraPayment)),
+    bonusCost: sumCents(chunk.map((row) => row.bonusCost)),
   }));
 }
 
@@ -82,6 +84,7 @@ export class AmortizationScheduleComponent implements AfterViewInit, OnChanges, 
     scenario: Scenario;
     result: MortgageResult;
   };
+  @Input() breakdownOnly = false;
   @ViewChild('detailChart') private detailCanvas?: ElementRef<HTMLCanvasElement>;
   @ViewChild('breakdownChart') private breakdownCanvas?: ElementRef<HTMLCanvasElement>;
 
@@ -124,6 +127,13 @@ export class AmortizationScheduleComponent implements AfterViewInit, OnChanges, 
     this.renderBreakdownChart();
   }
 
+  showProratedBonusCosts(): boolean {
+    return (
+      this.detail.mortgage.contractedTracking?.scenarioId === this.detail.scenario.id &&
+      this.detail.result.rows.some((row) => row.bonusCost > 0)
+    );
+  }
+
   amortizationColor(scenario: Scenario, id: string): string {
     const index = scenario.amortizations.findIndex((item) => item.id === id);
     return amortizationColors[(index < 0 ? 0 : index) % amortizationColors.length];
@@ -132,10 +142,11 @@ export class AmortizationScheduleComponent implements AfterViewInit, OnChanges, 
   private renderChart(): void {
     this.chart?.destroy();
     this.chart = null;
-    if (!this.detailCanvas || !this.detail) return;
+    if (!this.detail) return;
 
-    const rows = this.detail.result.rows;
-    this.chart = new Chart(this.detailCanvas.nativeElement, {
+    if (!this.breakdownOnly && this.detailCanvas) {
+      const rows = this.detail.result.rows;
+      this.chart = new Chart(this.detailCanvas.nativeElement, {
       type: 'line',
       data: {
         labels: rows.map((row) => row.month),
@@ -200,7 +211,8 @@ export class AmortizationScheduleComponent implements AfterViewInit, OnChanges, 
           },
         },
       },
-    });
+      });
+    }
     this.renderBreakdownChart();
   }
 
@@ -233,6 +245,16 @@ export class AmortizationScheduleComponent implements AfterViewInit, OnChanges, 
             backgroundColor: chartColors[2],
             stack: 'payment',
           },
+          ...(this.showProratedBonusCosts()
+            ? [
+                {
+                  label: 'Coste de bonificaciones prorrateado',
+                  data: periods.map((item) => item.bonusCost),
+                  backgroundColor: chartColors[3],
+                  stack: 'payment',
+                },
+              ]
+            : []),
         ],
       },
       options: {

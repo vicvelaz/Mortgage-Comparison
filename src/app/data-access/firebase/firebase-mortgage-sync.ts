@@ -120,7 +120,7 @@ function errorMessage(error: unknown): string {
 }
 
 function validatedMortgage(value: unknown): Mortgage {
-  const parsed = parseMortgageFile(JSON.stringify({ schemaVersion: 2, mortgages: [value] }));
+  const parsed = parseMortgageFile(JSON.stringify({ schemaVersion: 3, mortgages: [value] }));
   if (!parsed.ok || parsed.value.length !== 1) {
     throw new Error(parsed.ok ? 'Oferta pendiente inválida.' : parsed.error);
   }

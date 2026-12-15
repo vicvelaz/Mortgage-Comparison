@@ -57,7 +57,7 @@ El sistema SHALL sincronizar las ofertas v2 autenticadas entre dispositivos, con
 
 ### Requirement: Conciliación al vincular datos locales
 
-El sistema SHALL ofrecer una conciliación inicial de ofertas locales y remotas antes de aplicar cambios que puedan reemplazar datos.
+El sistema SHALL ofrecer una conciliación de ofertas locales y remotas antes de aplicar cambios que puedan reemplazar datos. En cualquier acceso a una cuenta, si quedan ofertas de invitado en el dispositivo, SHALL solicitar confirmación antes de transferirlas o iniciar una sincronización que pueda sobrescribirlas. Si no quedan ofertas de invitado, SHALL cargar las ofertas de la cuenta normalmente. El sistema SHALL conservar las ofertas locales y no SHALL borrarlas automáticamente.
 
 #### Scenario: Transferir ofertas de invitado al registrarse
 
@@ -67,12 +67,69 @@ El sistema SHALL ofrecer una conciliación inicial de ofertas locales y remotas 
 #### Scenario: Ofertas locales y remotas coincidentes
 
 - **WHEN** la cuenta ya contiene ofertas y la conciliación combina los datos de invitado con los remotos
-- **THEN** combina las ofertas que solo existen en un origen y, para identificadores iguales, conserva la versión con `updatedAt` más reciente sin borrar la copia local
+- **THEN** combina las ofertas que solo existen en un origen y, para identificadores iguales, conserva la versión con `updatedAt` más reciente; en caso de empate, conserva la versión remota, sin borrar la copia local
 
 #### Scenario: Usuario aplaza la conciliación
 
 - **WHEN** el usuario aplaza la carga o combinación inicial
 - **THEN** las versiones locales y remotas permanecen intactas y no se inicia una sincronización que pueda sobrescribirlas
+
+#### Scenario: Acceso posterior a una cuenta vinculada
+
+- **WHEN** el usuario inicia sesión con una cuenta ya vinculada y hay ofertas de invitado en el dispositivo
+- **THEN** se solicita la conciliación antes de transferir datos o iniciar una sincronización que pueda sobrescribirlos; aplazarla conserva intactas las ofertas locales y remotas, y cancelarla cierra la sesión sin modificar ninguna de las dos
+
+#### Scenario: No se pueden cargar los datos de la cuenta
+
+- **WHEN** en un acceso posterior no se pueden cargar los datos de la cuenta ni recuperar su caché válida
+- **THEN** se informa del problema y se conservan las ofertas de invitado sin borrarlas
+
+#### Scenario: Cambios de cuenta pendientes sin conexión
+
+- **WHEN** el usuario vuelve a acceder a su cuenta y existen cambios de esa cuenta pendientes de sincronización
+- **THEN** esos cambios se conservan y se reintentan sin confundirlos con las ofertas de invitado
+
+### Requirement: Aviso visible para la conciliación
+
+El sistema SHALL mostrar la solicitud de conciliación y sus instrucciones en un diálogo o banner superpuesto al contenido, con una opción para ocultarlo o aplazarlo sin transferir ni borrar datos.
+
+#### Scenario: Hay ofertas de invitado que conciliar
+
+- **WHEN** la vinculación inicial requiere decidir cómo combinar las ofertas de invitado y de la cuenta
+- **THEN** se muestra un aviso superpuesto visible con las opciones de combinar, aplazar y cancelar el inicio de sesión
+
+#### Scenario: Ocultar el aviso
+
+- **WHEN** el usuario oculta o aplaza el aviso de conciliación
+- **THEN** no se transfieren ni borran ofertas y el usuario puede volver a solicitar la conciliación
+
+### Requirement: Nombre de la cuenta autenticada
+
+El sistema SHALL mostrar el nombre o apodo disponible de la cuenta autenticada en lugar de su correo electrónico.
+
+#### Scenario: Cuenta con nombre
+
+- **WHEN** el usuario inicia sesión y su cuenta proporciona un nombre o apodo
+- **THEN** la interfaz muestra ese nombre o apodo y no el correo electrónico
+
+#### Scenario: Cuenta sin nombre
+
+- **WHEN** la cuenta no proporciona un nombre ni apodo
+- **THEN** la interfaz utiliza una identificación genérica sin mostrar el correo electrónico
+
+### Requirement: Avisos de estado de sincronización
+
+El sistema SHALL mostrar el estado de sincronización y los cambios pendientes en avisos tipo toast separados del encabezado.
+
+#### Scenario: Cuenta sincronizada
+
+- **WHEN** la cuenta termina de sincronizarse
+- **THEN** se muestra el aviso «Cuenta sincronizada» en un toast, no en el encabezado
+
+#### Scenario: Cambios pendientes
+
+- **WHEN** hay cambios de la cuenta pendientes de sincronización
+- **THEN** se informa mediante un toast separado del encabezado
 
 ### Requirement: Cierre de sesión seguro
 

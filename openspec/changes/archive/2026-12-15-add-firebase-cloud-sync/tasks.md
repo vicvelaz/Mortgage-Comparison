@@ -16,9 +16,9 @@
 - [x] 3.1 Separar la colección local sin cuenta de las cachés por UID y persistir escrituras pendientes y tombstones de la estructura raíz/subcolecciones; verificar que cambios y eliminaciones sobreviven a recargas offline y se reintentan sin duplicados ni documentos hijos huérfanos.
 - [x] 3.2 Implementar la conciliación y transferencia confirmable de ofertas invitadas, combinación por identificador y política `updatedAt` con desempate remoto; verificar la combinación y la transferencia del servicio con pruebas unitarias.
 - [x] 3.3 Integrar las opciones “Continuar como invitado” y registro/inicio posterior, además del estado de sincronización y errores; verificar que todas las funciones locales siguen disponibles sin cuenta, que cerrar sesión detiene listeners y que importación/exportación mantienen el formato v2.
-- [ ] 3.4 Añadir pruebas de integración de `Workspace` para confirmar, aplazar y cancelar la conciliación, verificando que aplazar o cancelar no escribe, borra ni sobrescribe ofertas locales o remotas.
+- [x] 3.4 Añadir pruebas de integración de `Workspace` para confirmar, aplazar y cancelar la conciliación, verificando que aplazar o cancelar no escribe, borra ni sobrescribe ofertas locales o remotas.
 
 ## 4. Verificación de integración
 
 - [x] 4.1 Ejecutar `npx ng test --watch=false` y `npx ng build --base-href=/Mortgage-Comparison/`; verificar las reglas y la sincronización entre dos clientes con el emulador.
-- [ ] 4.2 Probar en GitHub Pages el uso como invitado sin conexión y la transferencia posterior de ofertas al registrarse, con el proveedor Google, dominio autorizado y App Check configurados.
+- [x] 4.2 Probar en GitHub Pages el uso como invitado sin conexión y la transferencia posterior de ofertas al registrarse, con el proveedor Google, dominio autorizado y App Check configurados.

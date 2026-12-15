@@ -1,0 +1,19 @@
+el mensaje Combinar tus ofertas debe aparecer en un popup o banner que se superponga al contenido de la pagina para que sea visible, dando la opcion de ocultar. Al igual que el mensaje de Elige cómo combinar tus ofertas de invitado con la cuenta.
+
+Cuando el inicio de sesión no se ha realizado por primera vez, no se debe solicitar una combinación de datos entre local y nube. Se deben cargar los ya existentes en la nube para evitar molestar al usuario y errores.
+
+Si haces login, en vez de mostrar el correo, usa el nick o nombre del usuario.
+
+El mensaje Cuenta sincronizada, asi como el mensaje de las cuentas pendientes de sincronizar deberia aparecer aparte en un toast y no en el header
+
+Para el momento de llevar un control mas especifico a la hipoteca que se ha contratado, quiero que se puedan marcar algunas hipotecas como favoritos o contratadas, con el fin de que aparezcan en un listado nuevo en una ventana nueva del sidebar. En esta opcion se podrá hacer un seguimiento más exaustivo de la hipoteca:
+
+- Habrá campos bloqueados para la edicion, puesto que una vez contratada no variarán. Si se quisieran modificar, se deberia duplicar la oferta, modificarla y marcarla como favoritos o elegida para que aparezca en esta vista nueva.
+- Las bonificaciones seran modificables, hasta ahora solo pueden tener un mes de inicio y otro de fin. Deberian poder tener mas de un intervalo de activación. Puesto que ya serian hipotecas contratadas, la fecha de inicio no será estimada, si no la fecha de firma. Esto se debe usar para poder seleccionar los meses con la traducción en la fecha real para facilitar al usuario el mes a elegir.
+- Quiero que el coste de las bonificaciones se puedan prorratear mes a mes o no. Esto hará que si es mes a mes se vea dentro de las graficas distinguido el precio de Capital ordinario/ Intereses/ Gastos en bonificaciones y asociados.
+- En la tabla del calendario mensual quiero que sea más interactiva, esto implica que por la vista por defecto oculte los valores actuales de % interes, % capital y Comisiones. Y aparezca una columna de Acciones desde la cual podamos añadir una nueva amortización, desplegando en un popup el formulario necesario a rellenar, el cual deberá actualizar todos los valores necesarios
+- Las amortizaciones de tipo periodicas deben poder tener una fecha de fin.
+- Estas amortizaciones periodicas quiero que sirvan de guia y se puedan visualizar dentro de la tabla y graficas, pero para llevar un control real de la hipoteca, quiero que desde la tabla se pueda verificar y actualizar el valor de la amortización que se ha realizado ese mes, puesto que puede que de los 200 euros esperados a amortizar, se acaben pudiendo amortizar mas cantidad o menos. Esto deberá hacerse mediante una accion de la columna Acciones, que despliegue un modal con las amortizaciones periodicas validas para ese mes, con el valor que toca cargado y la posibilidad de guardar o modificar. Esto implica que si se han validado hasta el mes 12, si se modifica el mes 10, los meses siguientes pasan a estar pendientes de validar de nuevo para tener los valores actualizados.
+- Otra acción que se debe mostrar en la tabla debe ser el detalles, esto abrirá un modal con toda la información disponible para dicho mes, incluyendo los que en la tabla no se muestran por simplicidad
+- En amortizaciones periodicas tiene que haber un nuevo tipo o check que sea por esfuerzo, junto con el valor del esfuerzo que se va a aplicar. Esto implica que si el esfuerzo es 600 y la hipoteca en el mes que se aplica son 500, ese mes se amortizarán 100. Esto con el paso de los meses variará puesto que la hipoteca disminuirá de cantidad mensual y habrá mas capacidad de amortización recurrente
+- El sidebar tiene que ser colapsable, dejando solamente hiconos, los cuales deben ser identificativos de cada pesataña y no los 01, 02 y 03 que se muestran actualmente.

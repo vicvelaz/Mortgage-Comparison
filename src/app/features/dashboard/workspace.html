@@ -46,14 +46,27 @@
   </main>
 } @else {
 <div class="app-frame" [class.sidebar-collapsed]="sidebarCollapsed()">
+  <ng-template #accountActions>
+    @let auth = authentication();
+    @if (auth.kind === 'authenticated') {
+      <button class="button button-outline account-action" type="button" [disabled]="saving() || signingOut()" (click)="signOut()" aria-label="Cerrar sesión" title="Cerrar sesión">
+        <mat-icon aria-hidden="true">logout</mat-icon>
+        <span>Cerrar sesión</span>
+      </button>
+    } @else {
+      <button class="button button-outline account-action" type="button" [disabled]="signingIn()"
+        aria-label="Iniciar sesión" title="Al iniciar sesión se descartan las ofertas de invitado" (click)="signInWithGoogle()">
+        <mat-icon aria-hidden="true">login</mat-icon>
+        <span>{{ signingIn() ? 'Conectando…' : 'Iniciar sesión' }}</span>
+      </button>
+      @if (accountError() || auth.kind === 'error' || auth.kind === 'cancelled') {
+        <span class="form-error account-feedback" role="alert">{{ accountError() || (auth.kind === 'error' || auth.kind === 'cancelled' ? auth.message : '') }}</span>
+      }
+    }
+  </ng-template>
   <aside class="sidebar">
-    <a class="brand" routerLink="/dashboard" aria-label="Inicio">
-      <span class="brand-mark">CH</span>
-      <span><small>COMPARADOR DE</small><strong>HIPOTECAS</strong></span>
-    </a>
-
     <button
-      class="sidebar-toggle"
+      class="brand sidebar-toggle"
       type="button"
       (click)="toggleSidebar()"
       [attr.aria-label]="sidebarCollapsed() ? 'Expandir barra lateral' : 'Contraer barra lateral'"
@@ -61,7 +74,12 @@
       [attr.aria-expanded]="!sidebarCollapsed()"
       aria-controls="primary-navigation"
     >
-      <mat-icon aria-hidden="true">{{ sidebarCollapsed() ? 'chevron_right' : 'chevron_left' }}</mat-icon>
+      @let auth = authentication();
+      @if (auth.kind === 'authenticated' && auth.user.photoURL) {
+        <img class="account-avatar" [src]="auth.user.photoURL" alt="" referrerpolicy="no-referrer" />
+      }
+      <strong class="sidebar-account-name" [title]="accountName || 'Modo invitado'">{{ accountName || 'Modo invitado' }}</strong>
+      <mat-icon class="sidebar-chevron" aria-hidden="true">{{ sidebarCollapsed() ? 'chevron_right' : 'chevron_left' }}</mat-icon>
     </button>
 
     <div class="nav-caption">ESPACIO DE TRABAJO</div>
@@ -132,19 +150,21 @@
       </button>
     </div>
     <div class="sidebar-bottom">
-      <span class="privacy-dot"></span>
-      <div>
-        @if (authentication().kind === 'authenticated') {
-          <strong>Sesión iniciada</strong><small>Ofertas de tu cuenta</small>
-        } @else {
-          <strong>Modo invitado</strong><small>Guardados en este dispositivo</small>
-        }
-      </div>
+      <ng-container *ngTemplateOutlet="accountActions" />
     </div>
   </aside>
 
   <main class="main-area">
-    <header class="topbar">
+    <div class="topbar">
+      <div class="top-actions">
+        @if (authentication().kind === 'authenticated') {
+          <span class="account-label" [title]="accountName">{{ accountName }}</span>
+        }
+        <ng-container *ngTemplateOutlet="accountActions" />
+      </div>
+    </div>
+
+    <div class="page-content">
       <div class="breadcrumb">
         <span>COMPARADOR DE HIPOTECAS</span><span class="crumb-slash">/</span
         >{{
@@ -157,31 +177,6 @@
                 : 'Comparador'
         }}
       </div>
-      <div class="top-actions">
-        @let auth = authentication();
-        @if (auth.kind === 'authenticated') {
-          <span class="account-label" [title]="accountName">{{ accountName }}</span>
-          <button class="button button-outline account-action" type="button" [disabled]="saving() || signingOut()" (click)="signOut()">
-            Cerrar sesión
-          </button>
-        } @else {
-          <button
-            class="button button-outline account-action"
-            type="button"
-            [disabled]="signingIn()"
-            title="Al iniciar sesión se descartan las ofertas de invitado"
-            (click)="signInWithGoogle()"
-          >
-            {{ signingIn() ? 'Conectando…' : 'Iniciar sesión' }}
-          </button>
-          @if (accountError() || auth.kind === 'error' || auth.kind === 'cancelled') {
-            <span class="form-error account-feedback" role="alert">{{ accountError() || (auth.kind === 'error' || auth.kind === 'cancelled' ? auth.message : '') }}</span>
-          }
-        }
-      </div>
-    </header>
-
-    <div class="page-content">
       <section class="view" [hidden]="activeView() !== 'dashboard'">
         <div class="page-heading heading-row">
           <div>

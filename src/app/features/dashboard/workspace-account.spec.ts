@@ -71,7 +71,8 @@ it.each([{ account: [] }, { account: [mortgage('cuenta')] }])(
     expect(workspace.mortgages()).toEqual(account);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(`${STORAGE_KEY}:pending:${user.uid}`)).toBeNull();
-    expect(element.querySelector('.sidebar')?.textContent).toContain('Sesión iniciada');
+    expect(element.querySelector('.sidebar')?.textContent).toContain('Cerrar sesión');
+    expect(element.querySelector('.sidebar')?.textContent).not.toContain('Sesión iniciada');
     expect(element.querySelector('.sidebar')?.textContent).not.toContain('Modo invitado');
   },
 );
@@ -92,6 +93,43 @@ it('does not fall back to guest data when the server fails and can retry loading
   fixture.detectChanges();
   expect(element.querySelector('h1')?.textContent).toContain('Accede a tus ofertas');
   expect(workspace.mortgages()).toEqual([]);
+});
+
+it('shows Google identity in the clickable sidebar block and keeps the breadcrumb in the content', async () => {
+  const { fixture, element, workspace, state } = setup({
+    kind: 'authenticated',
+    user: { ...user, displayName: 'Ana García', photoURL: 'https://example.com/avatar.png' },
+  });
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  const toggle = element.querySelector<HTMLButtonElement>('.sidebar-toggle')!;
+  expect(toggle.textContent).toContain('Ana García');
+  expect(toggle.querySelector('img')?.getAttribute('src')).toBe('https://example.com/avatar.png');
+  expect(element.querySelector('.sidebar .brand-mark')).toBeNull();
+  expect(element.querySelector('.main-area > header')).toBeNull();
+  expect(element.querySelector('.page-content > .breadcrumb')).not.toBeNull();
+  expect(element.querySelector('.sidebar-bottom [aria-label="Cerrar sesión"]')).not.toBeNull();
+  toggle.querySelector<HTMLElement>('.sidebar-account-name')!.click();
+  fixture.detectChanges();
+  expect(workspace.sidebarCollapsed()).toBe(true);
+  toggle.click();
+  fixture.detectChanges();
+  expect(workspace.sidebarCollapsed()).toBe(false);
+
+  state.set({ kind: 'authenticated', user });
+  fixture.detectChanges();
+  expect(toggle.querySelector('img')).toBeNull();
+  expect(toggle.textContent).toContain('Cuenta de Google');
+});
+
+it('offers sign-in in the guest sidebar without a user image', () => {
+  const { fixture, element, workspace } = setup();
+  workspace.continueAsGuest();
+  fixture.detectChanges();
+  expect(element.querySelector('.sidebar-toggle img')).toBeNull();
+  expect(element.querySelector('.sidebar-bottom [aria-label="Iniciar sesión"]')).not.toBeNull();
+  expect(element.querySelector('.sidebar-bottom')?.textContent).not.toContain('Modo invitado');
 });
 
 it('only publishes a saved offer and success toast after Firestore confirms it', async () => {

@@ -19,6 +19,14 @@ Once the server is running, open your browser and navigate to `http://localhost:
 
 For interface changes, follow the [design rules and visual checklist](./AGENTS.md).
 
+## Navegación y sesión
+
+En escritorio, la barra lateral muestra el nombre y la foto de Google cuando hay
+una sesión iniciada. Pulsa el bloque de identidad para contraer o expandir la barra.
+Los controles para iniciar o cerrar sesión están en su parte inferior; en móvil
+siguen disponibles arriba. El breadcrumb forma parte del contenido de la página,
+sin una cabecera separada en escritorio.
+
 ## Importar y exportar ofertas
 
 En la parte inferior de la barra lateral puedes exportar tus ofertas a JSON, importar

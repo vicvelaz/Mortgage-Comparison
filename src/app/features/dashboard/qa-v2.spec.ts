@@ -73,6 +73,28 @@ describe('QA v2 · Cancelación total y capital restante desde la interfaz', () 
   it('U21 «ejemplo Ley 5/2019» carga tramos editables con aviso de revisar el contrato', () => { const { comp, msgs } = setup(); comp.loadLegalExample(); expect(comp.draft.cancellationFees.partial.length).toBeGreaterThan(0); expect(msgs.join()).toContain('Revisa tu contrato'); });
 });
 
+describe('Resumen · Proyección de capital', () => {
+  it('muestra el gráfico solo mientras hay escenarios seleccionados', () => {
+    const { c, fx } = boot();
+    const mortgage = save(c)!;
+    c.activeView.set('dashboard');
+    fx.detectChanges();
+    const root: HTMLElement = fx.nativeElement;
+    const chart = root.querySelector<HTMLElement>('app-chart-viewport.chart-frame')!;
+
+    expect(chart.hidden).toBe(true);
+    expect(chart.previousElementSibling?.textContent).toContain('Selecciona una oferta');
+
+    c.toggleComparison(mortgage.id, mortgage.scenarios[0].id, true);
+    fx.detectChanges();
+    expect(chart.hidden).toBe(false);
+
+    c.toggleComparison(mortgage.id, mortgage.scenarios[0].id, false);
+    fx.detectChanges();
+    expect(chart.hidden).toBe(true);
+  });
+});
+
 describe('QA v2 · Escenarios', () => {
   const two = () => { const { c, fx } = boot(); save(c, { amount: 180000, years: 25, interestRate: 3.1 }); c.editMortgage(c.mortgages()[0]); return { c, fx }; };
   it('U22 duplicar crea copia independiente con ids nuevos y nombre «(copia)»', () => { const { c } = two(); const f = form(c); f.comp.bonusDraft = { name: 'N', interestReduction: 0.5, annualCost: 0, startMonth: 1, endMonth: null }; f.comp.addBonus(); c.duplicateScenario(); const [orig, copy] = c.draft.scenarios; expect(copy.name).toBe('Base (copia)'); expect(copy.id).not.toBe(orig.id); expect(copy.bonuses[0].id).not.toBe(orig.bonuses[0].id); copy.bonuses[0].interestReduction = 9; expect(orig.bonuses[0].interestReduction).toBe(0.5); });

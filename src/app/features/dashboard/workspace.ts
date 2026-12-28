@@ -1159,13 +1159,17 @@ export class Workspace implements AfterViewInit, OnDestroy {
   private renderCharts(): void {
     const rows = this.selectedResults();
     const labels = comparisonMonthLabels(rows);
+    const lineDashes = [[], [8, 4], [3, 3], [8, 3, 2, 3]];
+    const lineMarkers = ['circle', 'rect', 'triangle', 'rectRot'] as const;
     const lineData = rows.map((item, index) => ({
       label: `${item.mortgage.name} · ${item.scenario.name}`,
       data: item.result.rows.map((row) => row.remainingCapital),
       borderColor: chartColors[index % chartColors.length],
       backgroundColor: chartColors[index % chartColors.length],
       borderWidth: 2,
+      borderDash: lineDashes[index % lineDashes.length],
       pointRadius: 0,
+      pointStyle: lineMarkers[index % lineMarkers.length],
       tension: 0.24,
     }));
     const lineOptions = {
@@ -1173,10 +1177,17 @@ export class Workspace implements AfterViewInit, OnDestroy {
       maintainAspectRatio: false,
       interaction: { mode: 'index' as const, intersect: false },
       plugins: {
-        legend: { position: 'bottom' as const, labels: { usePointStyle: true, boxWidth: 7 } },
+        legend: {
+          position: 'bottom' as const,
+          labels: { usePointStyle: true, pointStyleWidth: 12, padding: 12 },
+        },
       },
       scales: {
-        x: { grid: { display: false }, title: { display: true, text: 'Mes' } },
+        x: {
+          grid: { display: false },
+          title: { display: true, text: 'Mes' },
+          ticks: { maxTicksLimit: 10, maxRotation: 0 },
+        },
         y: {
           beginAtZero: true,
           ticks: {

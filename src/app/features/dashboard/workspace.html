@@ -211,10 +211,15 @@
               </div>
               <a routerLink="/comparison" class="text-link">Comparar ofertas <span>↗</span></a>
             </div>
-            <p class="panel-subtitle">Evolución del saldo según las ofertas seleccionadas abajo.</p>
+            @if (selectedResults().length) {
+              <p class="panel-subtitle">Evolución del saldo según las ofertas seleccionadas abajo.</p>
+            } @else {
+              <p class="panel-subtitle">Selecciona una oferta para ver la evolución del saldo.</p>
+            }
             <app-chart-viewport
               class="chart-frame"
               label="Evolución comparativa del capital pendiente"
+              [hidden]="selectedResults().length === 0"
             >
               <canvas
                 #overviewChart

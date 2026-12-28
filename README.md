@@ -19,6 +19,16 @@ Once the server is running, open your browser and navigate to `http://localhost:
 
 For interface changes, follow the [design rules and visual checklist](./AGENTS.md).
 
+## Importar y exportar ofertas
+
+En la parte inferior de la barra lateral puedes exportar tus ofertas a JSON, importar
+un archivo o descargar una plantilla de importación. En móvil, estas acciones están
+en el menú **Datos**. La plantilla contiene una oferta de ejemplo: sustituye sus
+valores por los tuyos y utiliza identificadores únicos para cada oferta y escenario.
+Conserva `schemaVersion`, los nombres de los campos y las listas, aunque estén vacías.
+El tipo de interés se expresa como porcentaje anual (por ejemplo, `3.1` para 3,1 %).
+Importar un archivo sustituye las ofertas actuales después de pedir confirmación.
+
 ## Code scaffolding
 
 Angular CLI includes powerful code scaffolding tools. To generate a new component, run:

@@ -163,6 +163,7 @@ export class Workspace implements AfterViewInit, OnDestroy {
   readonly mortgages = signal<Mortgage[]>([]);
   readonly activeView = signal<ViewName>('dashboard');
   readonly sidebarCollapsed = signal(false);
+  readonly sidebarDataOpen = signal(false);
   readonly selectedIds = signal<string[]>([]);
   readonly selectedScenarioId = signal('');
   readonly contractedMortgageId = signal<string | null>(null);
@@ -885,16 +886,41 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   exportData(): void {
-    const blob = new Blob([serializeMortgages(this.mortgages())], {
-      type: 'application/json',
-    });
+    this.downloadMortgageFile(this.mortgages(), 'hipoteca-escenarios.json');
+    this.notify('Escenarios exportados en JSON.', 'success');
+  }
+
+  downloadImportTemplate(): void {
+    const example: Mortgage = {
+      id: 'oferta-1',
+      name: 'Oferta de ejemplo',
+      bank: 'Banco de ejemplo',
+      amount: 180000,
+      years: 25,
+      interestRate: 3.1,
+      rateType: 'fixed',
+      cancellationFees: { partial: [], total: [] },
+      scenarios: [{
+        id: 'escenario-1',
+        name: 'Base',
+        bonuses: [],
+        amortizations: [],
+        mode: 'reduceInstallment',
+      }],
+      updatedAt: new Date().toISOString(),
+    };
+    this.downloadMortgageFile([example], 'plantilla-importacion-hipotecas.json');
+    this.notify('Plantilla de importación descargada.', 'success');
+  }
+
+  private downloadMortgageFile(mortgages: Mortgage[], filename: string): void {
+    const blob = new Blob([serializeMortgages(mortgages)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'hipoteca-escenarios.json';
+    link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
-    this.notify('Escenarios exportados en JSON.', 'success');
   }
 
   async importData(event: Event): Promise<void> {

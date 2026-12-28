@@ -13,6 +13,7 @@ import {
   STORAGE_KEY,
   LEGACY_STORAGE_KEY,
   loadMortgages,
+  parseMortgageFile,
 } from '../../data-access/local-storage/mortgage-storage';
 import { vi } from 'vitest';
 
@@ -425,7 +426,7 @@ describe('Navegación lateral · acceso e iconos accesibles', () => {
       'Comparador',
     ]);
     expect(
-      Array.from(root.querySelectorAll('.nav-symbol')).map((icon) => icon.textContent?.trim()),
+      Array.from(root.querySelectorAll('.main-nav .nav-symbol')).map((icon) => icon.textContent?.trim()),
     ).toEqual(['dashboard', 'edit_note', 'calendar_month', 'compare_arrows']);
 
     const toggle = root.querySelector('.sidebar-toggle') as HTMLButtonElement;
@@ -448,6 +449,58 @@ describe('Navegación lateral · acceso e iconos accesibles', () => {
     fx.detectChanges();
     expect(c.sidebarCollapsed()).toBe(false);
     expect(c.activeView()).toBe('contracted');
+  });
+
+  it('sitúa las acciones de datos en la barra lateral y permite abrirlas en móvil', () => {
+    const { fx } = boot();
+    fx.detectChanges();
+    const root = fx.nativeElement as HTMLElement;
+    const actions = root.querySelector('.sidebar-data-actions')!;
+    expect(actions.querySelector('[aria-label="Exportar JSON"]')).not.toBeNull();
+    expect(actions.querySelector('[aria-label="Importar escenarios JSON"]')).not.toBeNull();
+    expect(actions.querySelector('[aria-label="Plantilla de importación"]')).not.toBeNull();
+    expect(root.querySelector('.topbar [aria-label="Exportar JSON"]')).toBeNull();
+    expect(root.querySelector('.topbar [aria-label="Importar escenarios JSON"]')).toBeNull();
+    const toggle = root.querySelector<HTMLButtonElement>('.sidebar-data-toggle')!;
+    toggle.click();
+    fx.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(actions.classList.contains('data-open')).toBe(true);
+  });
+
+  it('descarga una plantilla válida sin incluir ni modificar ofertas guardadas', async () => {
+    const { c, fx } = boot();
+    save(c, { name: 'Oferta privada' });
+    const before = JSON.stringify(c.mortgages());
+    let captured: Blob | undefined;
+    const createUrl = vi.fn((blob: Blob) => { captured = blob; return 'blob:template'; });
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: createUrl,
+      revokeObjectURL: vi.fn(),
+    }));
+    let filename = '';
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      filename = this.download;
+    });
+    try {
+      fx.detectChanges();
+      (fx.nativeElement as HTMLElement)
+        .querySelector<HTMLButtonElement>('[aria-label="Plantilla de importación"]')!.click();
+      expect(createUrl).toHaveBeenCalledOnce();
+      expect(filename).toBe('plantilla-importacion-hipotecas.json');
+      const text = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsText(captured!);
+      });
+      expect(parseMortgageFile(text).ok).toBe(true);
+      expect(JSON.parse(text).mortgages[0].name).toBe('Oferta de ejemplo');
+      expect(text).not.toContain('Oferta privada');
+      expect(JSON.stringify(c.mortgages())).toBe(before);
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

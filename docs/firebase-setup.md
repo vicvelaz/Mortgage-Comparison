@@ -1,7 +1,7 @@
 # Configuración de Firebase
 
 Esta aplicación puede funcionar sin Firebase: deja `FIREBASE_CONFIG` en `null` para
-usar el modo local como invitado. La sincronización requiere un proyecto Firebase
+usar el modo local como invitado. El guardado en la cuenta requiere un proyecto Firebase
 configurado por quien despliega la aplicación.
 
 ## Puesta en marcha rápida
@@ -13,7 +13,7 @@ configurado por quien despliega la aplicación.
 4. Copia la configuración web pública y la clave de sitio de App Check a
    `src/app/core/firebase/firebase-config.ts` (detalles a continuación).
 5. Prueba las reglas con el emulador y despliega `firestore.rules`.
-6. Ejecuta los tests y genera el build de Pages. La sincronización estará activa
+6. Ejecuta los tests y genera el build de Pages. El acceso con cuenta estará disponible
    en cuanto se publique ese build con la configuración Firebase.
 
 ## 1. Crear el proyecto y Firestore
@@ -127,18 +127,16 @@ invitado con almacenamiento local v2.
 
 ## 5. Reglas y pruebas
 
-Al iniciar sesión, el aviso de conciliación se superpone a la vista en todos los
-tamaños de pantalla. Puedes combinar las ofertas, decidir más tarde sin modificar
-los datos, o **descartar invitado y usar mi cuenta**. Esta última opción elimina
-las ofertas de invitado y sus copias locales y muestra solo las ofertas de la cuenta,
-también cuando la cuenta está vacía; no transfiere ofertas descartadas.
+Si no hay una sesión restaurada, la vista inicial permite iniciar sesión con
+Google o continuar como invitado. El modo invitado guarda solo en este dispositivo.
+Al iniciar sesión se descartan las ofertas de invitado y sus copias locales; no
+se combinan ni se transfieren. Para conservarlas, expórtalas antes de iniciar sesión.
+La aplicación solo carga las ofertas devueltas por Firestore, incluso cuando la
+cuenta está vacía. Si la lectura falla, muestra el error y permite volver a cargar.
 
-**Cerrar sesión** detiene la sincronización y elimina del almacenamiento local
-los datos de hipotecas, las copias de seguridad, las cachés de cuentas y las colas
-pendientes. Los cambios que aún no se hayan enviado se pierden al cerrar sesión;
-comprueba la sincronización o exporta los datos antes de hacerlo. Los datos ya
-guardados en la nube no se eliminan. Cancelar el inicio desde la conciliación
-conserva las ofertas de invitado.
+El guardado de la cuenta necesita conexión y solo se confirma cuando Firestore
+acepta el cambio. **Cerrar sesión** limpia la vista y vuelve a la pantalla de acceso
+sin eliminar las ofertas guardadas en Firestore.
 
 Las reglas fuente están en [`../firestore.rules`](../firestore.rules) y la
 configuración del emulador en [`../firebase.json`](../firebase.json). Deniegan por
@@ -183,8 +181,8 @@ npx ng build --base-href=/Mortgage-Comparison/
 El workflow **Deploy to GitHub Pages** publica automáticamente los cambios que
 llegan a `main`. Comprueba en **Actions** que el build haya terminado y abre
 `https://vicvelaz.github.io/Mortgage-Comparison/`. Para probar el flujo cloud,
-inicia sesión con Google y verifica que una oferta aparezca en la cuenta y en un
-segundo navegador/dispositivo. Un dominio o clave App Check incorrectos pueden
+inicia sesión con Google, guarda una oferta y verifica que aparezca al iniciar
+sesión en un segundo navegador/dispositivo. Un dominio o clave App Check incorrectos pueden
 bloquear Auth o Firestore aunque la aplicación todavía funcione como invitado.
 
 ## Referencias oficiales

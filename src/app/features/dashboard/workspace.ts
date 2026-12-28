@@ -54,13 +54,9 @@ import {
 import { validateMortgage } from '../../domain/mortgage/mortgage-validation';
 import {
   FirebaseAuthService,
-  type FirebaseAuthState,
   type FirebaseUserSummary,
 } from '../../core/auth/firebase-auth';
-import {
-  FirebaseMortgageSyncService,
-  reconcileGuestOffers,
-} from '../../data-access/firebase/firebase-mortgage-sync';
+import { FirebaseMortgageRepository } from '../../data-access/firebase/firebase-mortgage-repository';
 const currencyFormatter = new Intl.NumberFormat('es-ES', {
   style: 'currency',
   currency: 'EUR',
@@ -96,18 +92,10 @@ interface ScenarioResult {
   result: MortgageResult;
 }
 
-interface AccountReconciliation {
-  uid: string;
-  guest: Mortgage[];
-  account: Mortgage[];
-  merged: Mortgage[];
-  transfer: Mortgage[];
-}
-
-type CloudMutation =
+type MortgageMutation =
   | { kind: 'upsert'; mortgage: Mortgage }
   | { kind: 'delete'; mortgageId: string }
-  | { kind: 'replace'; previous: Mortgage[]; updatedAt: string };
+  | { kind: 'replace'; previous: Mortgage[] };
 
 export function comparisonMonthLabels(results: readonly { result: MortgageResult }[]): number[] {
   const longest = results.reduce<MortgageResult | null>(
@@ -172,21 +160,12 @@ export class Workspace implements AfterViewInit, OnDestroy {
   @ViewChild('comparisonChart') private comparisonCanvas?: ElementRef<HTMLCanvasElement>;
   @ViewChild('costChart') private costCanvas?: ElementRef<HTMLCanvasElement>;
 
-  private readonly initialLoad = loadMortgages(localStorage);
-  readonly mortgages = signal(this.initialLoad.mortgages);
+  readonly mortgages = signal<Mortgage[]>([]);
   readonly activeView = signal<ViewName>('dashboard');
   readonly sidebarCollapsed = signal(false);
-  readonly selectedIds = signal(
-    this.mortgages()
-      .slice(0, 2)
-      .flatMap((mortgage) =>
-        mortgage.scenarios.slice(0, 1).map((scenario) => scenarioKey(mortgage.id, scenario.id)),
-      ),
-  );
-  readonly selectedScenarioId = signal(this.mortgages()[0]?.scenarios[0]?.id ?? '');
-  readonly contractedMortgageId = signal(
-    this.mortgages().find((mortgage) => mortgage.contractedTracking)?.id ?? null,
-  );
+  readonly selectedIds = signal<string[]>([]);
+  readonly selectedScenarioId = signal('');
+  readonly contractedMortgageId = signal<string | null>(null);
   readonly contractedMortgages = computed(() =>
     this.mortgages().filter((mortgage) => mortgage.contractedTracking),
   );
@@ -210,11 +189,23 @@ export class Workspace implements AfterViewInit, OnDestroy {
     reductionType: 'payment' as 'payment' | 'term',
   };
   contractedVerificationAmount = 0;
-  readonly status = signal(
-    this.initialLoad.notice ?? 'Tus datos se guardan automáticamente en este dispositivo.',
-  );
-  readonly reconciliation = signal<AccountReconciliation | null>(null);
-  readonly accountSyncActive = signal(false);
+  readonly status = signal('');
+  readonly notificationKind = signal<'success' | 'error' | 'info'>('info');
+  readonly saveError = signal('');
+  readonly scenarioError = signal('');
+  readonly dialogError = signal('');
+  readonly guestAccess = signal(false);
+  readonly accountReady = signal(false);
+  readonly accountError = signal('');
+  readonly signingIn = signal(false);
+  readonly signingOut = signal(false);
+  readonly saving = signal(false);
+  readonly workspaceReady = computed(() => {
+    const state = this.authentication();
+    return state.kind === 'authenticated'
+      ? this.accountReady() && state.user.uid === this.activeAccountUid
+      : state.kind !== 'loading' && this.guestAccess();
+  });
   readonly mortgageResults = computed(() =>
     this.mortgages().flatMap((mortgage) =>
       mortgage.scenarios.map((scenario) => ({
@@ -307,27 +298,22 @@ export class Workspace implements AfterViewInit, OnDestroy {
   private comparisonChart: ChartInstance<'line'> | null = null;
   private costChart: ChartInstance<'bar'> | null = null;
   private activeAccountUid: string | null = null;
-  private deferredAccountUid: string | null = null;
   private accountTransition = 0;
-  private previousAuthKind: FirebaseAuthState['kind'] | null = null;
+  private notificationTimer?: ReturnType<typeof setTimeout>;
 
   get authentication() {
     return this.firebaseAuth.state;
   }
 
-  get cloudStatus() {
-    return this.cloudSync.status;
-  }
-
-  get accountEmail(): string | null {
+  get accountName(): string {
     const state = this.firebaseAuth.state();
-    return state.kind === 'authenticated' ? state.user.email : null;
+    return state.kind === 'authenticated' ? state.user.displayName?.trim() || 'Cuenta de Google' : '';
   }
 
   constructor(
     private readonly router: Router,
     private readonly firebaseAuth: FirebaseAuthService,
-    private readonly cloudSync: FirebaseMortgageSyncService,
+    private readonly repository: FirebaseMortgageRepository,
   ) {
     this.activeView.set(this.viewFromUrl());
     this.router.events
@@ -338,19 +324,14 @@ export class Workspace implements AfterViewInit, OnDestroy {
       .subscribe(() => this.activeView.set(this.viewFromUrl()));
     effect(() => {
       const state = this.firebaseAuth.state();
-      const previousState = this.previousAuthKind;
-      this.previousAuthKind = state.kind;
       if (state.kind === 'authenticated') {
-        void this.connectAccount(state.user);
-      } else if (state.kind === 'guest') {
+        if (this.activeAccountUid !== state.user.uid) void this.loadAccount(state.user);
+      } else if (this.activeAccountUid !== null) {
         this.accountTransition += 1;
         this.activeAccountUid = null;
-        this.accountSyncActive.set(false);
-        this.reconciliation.set(null);
-        this.cloudSync.stop();
-        if (previousState === 'authenticated' || previousState === 'loading') {
-          this.loadGuestData();
-        }
+        this.accountReady.set(false);
+        this.saving.set(false);
+        this.resetWorkspace();
       }
     });
   }
@@ -363,107 +344,63 @@ export class Workspace implements AfterViewInit, OnDestroy {
     this.overviewChart?.destroy();
     this.comparisonChart?.destroy();
     this.costChart?.destroy();
-    this.cloudSync.stop();
+    this.accountTransition += 1;
+    clearTimeout(this.notificationTimer);
   }
 
   async signInWithGoogle(): Promise<void> {
-    const result = await this.firebaseAuth.signInWithGoogle();
-    if (result === 'unavailable') {
-      this.status.set('La sincronización no está configurada; puedes seguir como invitado.');
-    } else if (result === 'cancelled' || result === 'error') {
-      const state = this.firebaseAuth.state();
-      this.status.set(
-        state.kind === 'cancelled' || state.kind === 'error'
-          ? state.message
-          : 'No se inició sesión.',
-      );
+    if (this.signingIn()) return;
+    this.signingIn.set(true);
+    this.accountError.set('');
+    try {
+      const result = await this.firebaseAuth.signInWithGoogle();
+      if (result === 'unavailable') {
+        this.accountError.set('El acceso con Google no está disponible. Puedes continuar como invitado.');
+      }
+    } finally {
+      this.signingIn.set(false);
     }
   }
 
   async signOut(): Promise<void> {
-    this.accountTransition += 1;
-    this.cloudSync.stop();
-    this.activeAccountUid = null;
-    this.accountSyncActive.set(false);
-    this.reconciliation.set(null);
-    this.deferredAccountUid = null;
-    this.showMortgages([]);
-    this.draft = emptyMortgage();
-    this.editingId.set(null);
-    this.contractedMortgageId.set(null);
-    this.contractedDialog.set(null);
-    this.refreshCharts();
-    let cleanupError: unknown;
+    if (this.signingOut() || this.saving()) return;
+    this.signingOut.set(true);
     try {
-      clearMortgageStorage(localStorage, true);
+      await this.firebaseAuth.signOut();
+      this.notify('Sesión cerrada.', 'success');
     } catch (error) {
-      cleanupError = error;
+      this.notify(`No se pudo cerrar la sesión. ${readableError(error)}`, 'error');
+    } finally {
+      this.signingOut.set(false);
     }
-    await this.firebaseAuth.signOut();
-    this.status.set(
-      cleanupError
-        ? `No se pudieron eliminar los datos locales. ${readableError(cleanupError)}`
-        : this.authentication().kind === 'guest'
-          ? 'Sesión cerrada. Se han eliminado los datos locales de hipotecas.'
-          : 'No se pudo cerrar la sesión. Inténtalo de nuevo.',
-    );
   }
 
-  retryAccountSync(): void {
+  retryAccountLoad(): void {
     const state = this.firebaseAuth.state();
-    if (state.kind !== 'authenticated') return;
-    this.deferredAccountUid = null;
-    void this.connectAccount(state.user, true);
-  }
-
-  confirmAccountTransfer(): void {
-    const reconciliation = this.reconciliation();
-    if (!reconciliation) return;
-    this.reconciliation.set(null);
-    this.activateAccount(reconciliation.uid, reconciliation.merged, reconciliation.transfer);
-  }
-
-  deferAccountTransfer(): void {
-    const reconciliation = this.reconciliation();
-    if (!reconciliation) return;
-    this.deferredAccountUid = reconciliation.uid;
-    this.reconciliation.set(null);
-    this.status.set('La conciliación se aplazó. Tus ofertas invitadas no se han modificado.');
-  }
-
-  discardGuestOffers(): void {
-    const reconciliation = this.reconciliation();
-    if (!reconciliation) return;
-    try {
-      clearMortgageStorage(localStorage);
-    } catch (error) {
-      this.status.set(`No se pudieron descartar las ofertas de invitado. ${readableError(error)}`);
-      return;
-    }
-    this.draft = emptyMortgage();
-    this.editingId.set(null);
-    this.contractedMortgageId.set(null);
-    this.contractedDialog.set(null);
-    this.activateAccount(reconciliation.uid, reconciliation.account, []);
-    this.refreshCharts();
-    if (this.accountSyncActive()) {
-      this.status.set('Ofertas de invitado descartadas. Se muestran solo los datos de tu cuenta.');
-    }
-  }
-
-  cancelAccountTransfer(): void {
-    this.accountTransition += 1;
-    this.reconciliation.set(null);
-    this.status.set('Inicio cancelado. Sigues como invitado y tus ofertas locales se conservan.');
-    void this.firebaseAuth.signOut();
+    if (state.kind === 'authenticated') void this.loadAccount(state.user);
   }
 
   continueAsGuest(): void {
-    if (this.authentication().kind === 'authenticated') {
-      this.cancelAccountTransfer();
-      return;
+    const state = this.authentication();
+    if (state.kind === 'authenticated' || state.kind === 'loading' || this.signingIn()) return;
+    try {
+      const loaded = loadMortgages(localStorage);
+      this.showMortgages(loaded.mortgages);
+      this.contractedMortgageId.set(loaded.mortgages.find((mortgage) => mortgage.contractedTracking)?.id ?? null);
+      this.guestAccess.set(true);
+      this.accountError.set('');
+      if (loaded.notice) this.notify(loaded.notice);
+      this.refreshCharts();
+    } catch (error) {
+      this.accountError.set(`No se pudieron cargar las ofertas locales. ${readableError(error)}`);
     }
-    this.status.set('Modo invitado: tus ofertas se guardan en este dispositivo.');
+  }
+
+  notify(message: string, kind: 'success' | 'error' | 'info' = 'info'): void {
+    clearTimeout(this.notificationTimer);
+    this.notificationKind.set(kind);
+    this.status.set(message);
+    this.notificationTimer = setTimeout(() => this.status.set(''), 2500);
   }
 
   setView(view: ViewName): void {
@@ -530,6 +467,7 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   openContractedAmortization(month: number): void {
+    this.dialogError.set('');
     this.contractedAmortizationDraft = {
       name: '',
       amount: 1000,
@@ -541,10 +479,11 @@ export class Workspace implements AfterViewInit, OnDestroy {
   openContractedVerification(month: number, amortizationId: string): void {
     const forecast = this.contractedForecast(month, amortizationId);
     if (forecast <= 0) {
-      this.status.set('No hay una amortización prevista para verificar en este mes.');
+      this.notify('No hay una amortización prevista para verificar en este mes.', 'error');
       return;
     }
     this.contractedVerificationAmount = forecast;
+    this.dialogError.set('');
     this.contractedDialog.set({ kind: 'verify', month, amortizationId });
   }
 
@@ -553,26 +492,28 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   saveContractedDialog(): void {
+    this.dialogError.set('');
     const dialog = this.contractedDialog();
     if (!dialog || dialog.kind === 'details') return;
     const detail = this.contractedDetail();
     if (!detail) {
-      this.status.set('Selecciona una hipoteca contratada para continuar.');
+      this.dialogError.set('Selecciona una hipoteca contratada para continuar.');
       return;
     }
-    const saved =
-      dialog.kind === 'add'
-        ? this.saveContractedAmortization(detail.mortgage, detail.scenario, dialog.month)
-        : this.saveContractedVerification(
+    if (dialog.kind === 'add') {
+      this.saveContractedAmortization(detail.mortgage, detail.scenario, dialog.month);
+    } else {
+      this.saveContractedVerification(
             detail.mortgage,
             detail.scenario,
             dialog.month,
             dialog.amortizationId,
-          );
-    if (saved) this.closeContractedDialog();
+      );
+    }
   }
 
   openNewMortgage(): void {
+    this.clearEditorErrors();
     this.draft = emptyMortgage();
     this.selectedScenarioId.set(this.draft.scenarios[0].id);
     this.editingId.set(null);
@@ -581,6 +522,7 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   editMortgage(mortgage: Mortgage, scenarioId?: string): void {
+    this.clearEditorErrors();
     this.draft = structuredClone(mortgage);
     this.selectedScenarioId.set(
       this.draft.scenarios.find((scenario) => scenario.id === scenarioId)?.id ??
@@ -592,46 +534,52 @@ export class Workspace implements AfterViewInit, OnDestroy {
     this.refreshCharts();
   }
 
-  saveMortgage(): void {
+  saveMortgage(): void | Promise<void> {
+    this.saveError.set('');
     const original = this.mortgages().find((mortgage) => mortgage.id === this.draft.id);
     if (original?.contractedTracking && this.contractTermsChanged(original, this.draft)) {
-      this.status.set(
+      this.saveError.set(
         'No se pueden modificar las condiciones de una hipoteca contratada. Duplica la oferta para crear una variante.',
       );
       return;
     }
     const error = validateMortgage(this.draft);
     if (error) {
-      this.status.set(error);
+      this.saveError.set(error);
       return;
     }
     const saved = {
-      ...this.draft,
+      ...structuredClone(this.draft),
       name: this.draft.name.trim(),
       bank: this.draft.bank.trim(),
       updatedAt: new Date().toISOString(),
     };
+    if (!saved.startDate) delete saved.startDate;
     const exists = this.mortgages().some((mortgage) => mortgage.id === saved.id);
-    this.mortgages.set(
+    return this.commitChanges(
+      { kind: 'upsert', mortgage: saved },
       exists
         ? this.mortgages().map((mortgage) => (mortgage.id === saved.id ? saved : mortgage))
         : [saved, ...this.mortgages()],
+      'Oferta guardada.',
+      () => {
+        if (this.draft.id !== saved.id) return;
+        this.editingId.set(saved.id);
+        // Keep edits made while Firestore was confirming the write.
+        if (!this.activeAccountUid) this.draft = structuredClone(saved);
+      },
     );
-    this.draft = structuredClone(saved);
-    this.editingId.set(saved.id);
-    this.status.set('Oferta guardada.');
-    this.commitChanges({ kind: 'upsert', mortgage: saved });
   }
 
   private saveContractedAmortization(
     mortgage: Mortgage,
     scenario: Scenario,
     month: number,
-  ): boolean {
+  ): void {
     const amount = Math.round(this.contractedAmortizationDraft.amount * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) {
-      this.status.set('El importe de la amortización debe ser mayor que 0.');
-      return false;
+      this.dialogError.set('El importe de la amortización debe ser mayor que 0.');
+      return;
     }
     const amortization: Amortization = {
       id: createId(),
@@ -651,7 +599,7 @@ export class Workspace implements AfterViewInit, OnDestroy {
       ),
       updatedAt: new Date().toISOString(),
     };
-    return this.persistContractedMortgage(updated, 'Amortización añadida al calendario.');
+    this.persistContractedMortgage(updated, 'Amortización añadida al calendario.');
   }
 
   private saveContractedVerification(
@@ -659,16 +607,16 @@ export class Workspace implements AfterViewInit, OnDestroy {
     scenario: Scenario,
     month: number,
     amortizationId: string,
-  ): boolean {
+  ): void {
     const amount = Math.round(this.contractedVerificationAmount * 100) / 100;
     if (!Number.isFinite(amount) || amount <= 0) {
-      this.status.set('El importe real debe ser mayor que 0.');
-      return false;
+      this.dialogError.set('El importe real debe ser mayor que 0.');
+      return;
     }
     const amortization = scenario.amortizations.find((item) => item.id === amortizationId);
     if (!amortization || amortization.type !== 'recurring') {
-      this.status.set('La amortización periódica ya no está disponible.');
-      return false;
+      this.dialogError.set('La amortización periódica ya no está disponible.');
+      return;
     }
     const withoutOccurrence: Scenario = {
       ...scenario,
@@ -680,8 +628,8 @@ export class Workspace implements AfterViewInit, OnDestroy {
       (row) => row.month === month,
     )?.remainingCapital;
     if (available === undefined || Math.round(amount * 100) > Math.round(available * 100)) {
-      this.status.set('El importe real supera el capital disponible para amortizar ese mes.');
-      return false;
+      this.dialogError.set('El importe real supera el capital disponible para amortizar ese mes.');
+      return;
     }
 
     const tracking = mortgage.contractedTracking!;
@@ -699,7 +647,7 @@ export class Workspace implements AfterViewInit, OnDestroy {
     const hasPendingLaterOccurrence = contractedTracking.verifiedAmortizations.some(
       (item) => item.month > month && item.status === 'pending',
     );
-    return this.persistContractedMortgage(
+    this.persistContractedMortgage(
       updated,
       hasPendingLaterOccurrence
         ? 'Amortización verificada. Las verificaciones posteriores quedan pendientes de reconfirmación.'
@@ -707,19 +655,22 @@ export class Workspace implements AfterViewInit, OnDestroy {
     );
   }
 
-  private persistContractedMortgage(mortgage: Mortgage, message: string): boolean {
+  private persistContractedMortgage(mortgage: Mortgage, message: string): void {
     const error = validateMortgage(mortgage);
     if (error) {
-      this.status.set(error);
-      return false;
+      this.dialogError.set(error);
+      return;
     }
-    this.mortgages.update((items) =>
-      items.map((item) => (item.id === mortgage.id ? mortgage : item)),
+    const dialog = this.contractedDialog();
+    this.commitChanges(
+      { kind: 'upsert', mortgage },
+      this.mortgages().map((item) => (item.id === mortgage.id ? mortgage : item)),
+      message,
+      () => {
+        if (this.draft.id === mortgage.id) this.draft = structuredClone(mortgage);
+        if (this.contractedDialog() === dialog) this.closeContractedDialog();
+      },
     );
-    if (this.draft.id === mortgage.id) this.draft = structuredClone(mortgage);
-    this.status.set(message);
-    this.commitChanges({ kind: 'upsert', mortgage });
-    return true;
   }
 
   private contractTermsChanged(original: Mortgage, updated: Mortgage): boolean {
@@ -817,18 +768,20 @@ export class Workspace implements AfterViewInit, OnDestroy {
     );
     this.editingId.set(null);
     this.setView('mortgages');
-    this.status.set('Copia independiente creada. Guarda la oferta para conservarla.');
+    this.clearEditorErrors();
+    this.notify('Copia independiente creada. Guarda la oferta para conservarla.');
     this.refreshCharts();
   }
 
   renameScenario(): void {
+    this.scenarioError.set('');
     const selected = this.activeScenario();
     if (!selected) return;
     const name = prompt('Nombre del escenario', selected.name);
     if (name === null) return;
     const trimmed = name.trim();
     if (!trimmed) {
-      this.status.set('El nombre del escenario no puede estar vacío.');
+      this.scenarioError.set('El nombre del escenario no puede estar vacío.');
       return;
     }
     this.draft.scenarios = this.draft.scenarios.map((scenario) =>
@@ -837,14 +790,15 @@ export class Workspace implements AfterViewInit, OnDestroy {
   }
 
   deleteScenario(): void {
+    this.scenarioError.set('');
     const selected = this.activeScenario();
     if (!selected) return;
     if (this.draft.contractedTracking?.scenarioId === selected.id) {
-      this.status.set('No se puede eliminar el escenario contratado.');
+      this.scenarioError.set('No se puede eliminar el escenario contratado.');
       return;
     }
     if (this.draft.scenarios.length <= 1) {
-      this.status.set('La hipoteca debe tener al menos un escenario.');
+      this.scenarioError.set('La hipoteca debe tener al menos un escenario.');
       return;
     }
     if (!confirm(`¿Eliminar el escenario “${selected.name}”?`)) return;
@@ -854,18 +808,14 @@ export class Workspace implements AfterViewInit, OnDestroy {
 
   deleteMortgage(mortgage: Mortgage): void {
     if (!confirm(`¿Eliminar la oferta “${mortgage.name}”?`)) return;
-    this.mortgages.set(this.mortgages().filter((item) => item.id !== mortgage.id));
-    const removedKeys = new Set(
-      mortgage.scenarios.map((scenario) => scenarioKey(mortgage.id, scenario.id)),
+    this.commitChanges(
+      { kind: 'delete', mortgageId: mortgage.id },
+      this.mortgages().filter((item) => item.id !== mortgage.id),
+      'Oferta eliminada.',
+      () => {
+        if (this.editingId() === mortgage.id) this.resetEditor();
+      },
     );
-    this.selectedIds.update((ids) => ids.filter((id) => !removedKeys.has(id)));
-    if (this.editingId() === mortgage.id) {
-      this.editingId.set(null);
-      this.draft = emptyMortgage();
-      this.selectedScenarioId.set(this.draft.scenarios[0].id);
-    }
-    this.status.set('Oferta eliminada.');
-    this.commitChanges({ kind: 'delete', mortgageId: mortgage.id });
   }
 
   toggleComparison(mortgageId: string, scenarioId: string, checked: boolean): void {
@@ -944,17 +894,19 @@ export class Workspace implements AfterViewInit, OnDestroy {
     link.download = 'hipoteca-escenarios.json';
     link.click();
     URL.revokeObjectURL(url);
-    this.status.set('Escenarios exportados en JSON.');
+    this.notify('Escenarios exportados en JSON.', 'success');
   }
 
   async importData(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
+    const transition = this.accountTransition;
     try {
       const result = parseMortgageFile(await file.text());
+      if (transition !== this.accountTransition) return;
       if (!result.ok) {
-        this.status.set(`No se pudo importar. ${result.error}`);
+        this.notify(`No se pudo importar. ${result.error}`, 'error');
         return;
       }
       const currentMortgages = this.mortgages();
@@ -965,28 +917,21 @@ export class Workspace implements AfterViewInit, OnDestroy {
           `Importar sustituirá tus ${currentMortgages.length} ofertas actuales. ¿Continuar?`,
         )
       ) {
-        this.status.set('Importación cancelada.');
+        this.notify('Importación cancelada.');
         return;
       }
       const updatedAt = new Date().toISOString();
       const mortgages = this.activeAccountUid
         ? importedMortgages.map((mortgage) => ({ ...mortgage, updatedAt }))
         : importedMortgages;
-      this.mortgages.set(mortgages);
-      this.selectedIds.set(
-        mortgages
-          .slice(0, 2)
-          .flatMap((mortgage) =>
-            mortgage.scenarios.slice(0, 1).map((scenario) => scenarioKey(mortgage.id, scenario.id)),
-          ),
+      await this.commitChanges(
+        { kind: 'replace', previous: currentMortgages },
+        mortgages,
+        'Importación completada.',
+        () => this.resetEditor(),
       );
-      this.editingId.set(null);
-      this.draft = emptyMortgage();
-      this.selectedScenarioId.set(this.draft.scenarios[0].id);
-      this.status.set('Importación completada.');
-      this.commitChanges({ kind: 'replace', previous: currentMortgages, updatedAt });
-    } catch {
-      this.status.set('No se pudo leer el archivo seleccionado.');
+    } catch (error) {
+      this.notify(`No se pudo leer el archivo seleccionado. ${readableError(error)}`, 'error');
     } finally {
       input.value = '';
     }
@@ -1011,75 +956,55 @@ export class Workspace implements AfterViewInit, OnDestroy {
     );
   }
 
-  private async connectAccount(user: FirebaseUserSummary, force = false): Promise<void> {
-    if (this.activeAccountUid === user.uid && this.accountSyncActive()) return;
-    if (!force && this.deferredAccountUid === user.uid) return;
-    if (this.activeAccountUid !== user.uid) {
-      this.cloudSync.stop();
-      this.activeAccountUid = null;
-      this.accountSyncActive.set(false);
-    }
+  private async loadAccount(user: FirebaseUserSummary): Promise<void> {
     const transition = ++this.accountTransition;
-    const guest = loadMortgages(localStorage).mortgages;
+    this.activeAccountUid = user.uid;
+    this.accountReady.set(false);
+    this.guestAccess.set(false);
+    this.saving.set(false);
+    this.accountError.set('');
+    this.resetWorkspace();
     try {
-      const account = await this.cloudSync.previewAccount(user.uid);
-      if (transition !== this.accountTransition) return;
-      if (guest.length > 0) {
-        const merge = reconcileGuestOffers(
-          guest,
-          account,
-          this.cloudSync.pendingOperations(user.uid),
-        );
-        this.mortgages.set(guest);
-        this.reconciliation.set({
-          uid: user.uid,
-          guest,
-          account,
-          merged: merge.merged,
-          transfer: merge.transfer,
-        });
-        this.status.set('Elige cómo combinar tus ofertas de invitado con la cuenta.');
-        return;
-      }
-      this.activateAccount(user.uid, account, []);
+      clearMortgageStorage(localStorage, true);
+      const account = await this.repository.list(user.uid);
+      if (!this.isCurrentAccount(user.uid, transition)) return;
+      this.showMortgages(account);
+      this.contractedMortgageId.set(account.find((mortgage) => mortgage.contractedTracking)?.id ?? null);
+      this.accountReady.set(true);
+      this.refreshCharts();
     } catch (error) {
-      if (transition !== this.accountTransition) return;
-      let cached: Mortgage[] | null;
-      try {
-        cached = this.cloudSync.cachedView(user.uid);
-      } catch (cacheError) {
-        this.status.set(`No se pudo leer la caché de la cuenta. ${readableError(cacheError)}`);
-        return;
-      }
-      if (cached && guest.length === 0) {
-        this.activateAccount(user.uid, cached, []);
-        this.status.set(
-          `Se usa la caché local de la cuenta; la nube no está disponible. ${readableError(error)}`,
-        );
-      } else {
-        this.status.set(
-          `No se pudo consultar la cuenta. Tus ofertas de invitado siguen intactas. ${readableError(error)}`,
-        );
+      if (this.isCurrentAccount(user.uid, transition)) {
+        this.accountError.set(`No se pudieron cargar las ofertas de tu cuenta. ${readableError(error)}`);
       }
     }
   }
 
-  private activateAccount(uid: string, mortgages: Mortgage[], transfer: Mortgage[]): void {
-    try {
-      this.cloudSync.activate(uid, mortgages, transfer, (updated) => this.showMortgages(updated));
-    } catch (error) {
-      this.activeAccountUid = null;
-      this.accountSyncActive.set(false);
-      this.status.set(
-        `No se pudo activar la sincronización. Tus datos no se han enviado. ${readableError(error)}`,
-      );
-      return;
-    }
-    this.deferredAccountUid = null;
-    this.activeAccountUid = uid;
-    this.accountSyncActive.set(true);
-    this.reconciliation.set(null);
-    this.showMortgages(mortgages);
+  private isCurrentAccount(uid: string, transition: number): boolean {
+    const state = this.authentication();
+    return transition === this.accountTransition &&
+      state.kind === 'authenticated' && state.user.uid === uid;
+  }
+
+  private clearEditorErrors(): void {
+    this.saveError.set('');
+    this.scenarioError.set('');
+  }
+
+  private resetEditor(): void {
+    this.draft = emptyMortgage();
+    this.editingId.set(null);
+    this.selectedScenarioId.set(this.draft.scenarios[0].id);
+    this.clearEditorErrors();
+  }
+
+  private resetWorkspace(): void {
+    this.resetEditor();
+    this.mortgages.set([]);
+    this.selectedIds.set([]);
+    this.selectedScenarioId.set('');
+    this.contractedMortgageId.set(null);
+    this.closeContractedDialog();
+    this.refreshCharts();
   }
 
   private showMortgages(mortgages: Mortgage[]): void {
@@ -1110,46 +1035,63 @@ export class Workspace implements AfterViewInit, OnDestroy {
     }
   }
 
-  private loadGuestData(): void {
-    const loaded = loadMortgages(localStorage);
-    this.showMortgages(loaded.mortgages);
-    if (loaded.notice) this.status.set(loaded.notice);
+  private commitChanges(
+    mutation: MortgageMutation,
+    mortgages: Mortgage[],
+    message: string,
+    onSaved: () => void,
+  ): void | Promise<void> {
+    if (!this.workspaceReady() || this.saving() || this.signingOut()) {
+      this.notify('Espera a que termine la operación en curso.', 'error');
+      return;
+    }
+    const complete = () => {
+      if (mutation.kind === 'replace') {
+        this.selectedIds.set([]);
+        this.showMortgages(mortgages);
+        this.contractedMortgageId.set(mortgages.find((mortgage) => mortgage.contractedTracking)?.id ?? null);
+      } else if (mutation.kind === 'delete') {
+        this.showMortgages(mortgages);
+        if (this.contractedMortgageId() === mutation.mortgageId) this.contractedMortgageId.set(null);
+      } else {
+        this.mortgages.set(mortgages);
+      }
+      onSaved();
+      this.notify(message, 'success');
+      this.refreshCharts();
+    };
+    if (this.activeAccountUid) {
+      return this.commitAccountChange(this.activeAccountUid, mutation, mortgages, complete);
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, serializeMortgages(mortgages));
+    } catch (error) {
+      this.notify(`No se pudo guardar en este dispositivo. ${readableError(error)}`, 'error');
+      return;
+    }
+    complete();
   }
 
-  private commitChanges(mutation?: CloudMutation): void {
+  private async commitAccountChange(
+    uid: string,
+    mutation: MortgageMutation,
+    mortgages: Mortgage[],
+    complete: () => void,
+  ): Promise<void> {
+    const transition = this.accountTransition;
+    this.saving.set(true);
     try {
-      if (this.activeAccountUid) {
-        if (!mutation) throw new Error('Falta el tipo de cambio de la cuenta.');
-        if (mutation.kind === 'upsert') {
-          this.cloudSync.recordUpsert(this.activeAccountUid, mutation.mortgage, this.mortgages());
-        } else if (mutation.kind === 'delete') {
-          this.cloudSync.recordDelete(
-            this.activeAccountUid,
-            mutation.mortgageId,
-            new Date().toISOString(),
-            this.mortgages(),
-          );
-        } else {
-          const currentIds = new Set(this.mortgages().map((mortgage) => mortgage.id));
-          const deletedIds = mutation.previous
-            .filter((mortgage) => !currentIds.has(mortgage.id))
-            .map((mortgage) => mortgage.id);
-          this.cloudSync.recordReplacement(
-            this.activeAccountUid,
-            this.mortgages(),
-            deletedIds,
-            mutation.updatedAt,
-          );
-        }
-      } else {
-        localStorage.setItem(STORAGE_KEY, serializeMortgages(this.mortgages()));
-      }
+      if (mutation.kind === 'upsert') await this.repository.save(uid, mutation.mortgage);
+      else if (mutation.kind === 'delete') await this.repository.delete(uid, mutation.mortgageId);
+      else await this.repository.replace(uid, mortgages, mutation.previous.map(({ id }) => id));
+      if (this.isCurrentAccount(uid, transition)) complete();
     } catch (error) {
-      this.status.set(
-        `No se pudo guardar en este dispositivo. Exporta los escenarios para conservarlos. ${readableError(error)}`,
-      );
+      if (this.isCurrentAccount(uid, transition)) {
+        this.notify(`No se pudo guardar el cambio en tu cuenta. ${readableError(error)}`, 'error');
+      }
+    } finally {
+      if (this.isCurrentAccount(uid, transition)) this.saving.set(false);
     }
-    this.refreshCharts();
   }
 
   private refreshCharts(): void {

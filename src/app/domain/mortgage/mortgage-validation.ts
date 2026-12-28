@@ -47,21 +47,28 @@ export interface ScenarioValidationOptions {
   messageContext?: 'scenario-change';
 }
 
-export function validateMortgage(mortgage: MortgageFields): string | null {
-  if (!text(mortgage.name)) return 'Indica un nombre para la oferta.';
-  if (!text(mortgage.bank)) return 'Indica la entidad financiera.';
-  if (!isPositive(mortgage.amount)) return 'El capital solicitado debe ser un número mayor que 0.';
+export function mortgageFieldErrors(mortgage: MortgageFields) {
+  const errors: Partial<Record<'name' | 'bank' | 'amount' | 'years' | 'interestRate', string>> = {};
+  if (!text(mortgage.name)) errors.name = 'Indica un nombre para la oferta.';
+  if (!text(mortgage.bank)) errors.bank = 'Indica la entidad financiera.';
+  if (!isPositive(mortgage.amount)) errors.amount = 'El capital solicitado debe ser un número mayor que 0.';
   if (
     !isFiniteNumber(mortgage.years) ||
     mortgage.years < 1 ||
     mortgage.years > MAX_TERM_YEARS ||
     !Number.isInteger(mortgage.years * 12)
   ) {
-    return `El plazo debe estar entre 1 y ${MAX_TERM_YEARS} años, con un número entero de meses.`;
+    errors.years = `El plazo debe estar entre 1 y ${MAX_TERM_YEARS} años, con un número entero de meses.`;
   }
   if (!isNonNegative(mortgage.interestRate)) {
-    return 'Indica un tipo de interés igual o superior a 0.';
+    errors.interestRate = 'Indica un tipo de interés igual o superior a 0.';
   }
+  return errors;
+}
+
+export function validateMortgage(mortgage: MortgageFields): string | null {
+  const [fieldError] = Object.values(mortgageFieldErrors(mortgage));
+  if (fieldError) return fieldError;
   if (mortgage.cancellationFees !== undefined) {
     const error = validateCancellationFees(mortgage.cancellationFees);
     if (error) return error;

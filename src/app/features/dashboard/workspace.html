@@ -1,3 +1,50 @@
+@if (status(); as message) {
+  <div class="workspace-toast" [class.form-error]="notificationKind() === 'error'"
+    [attr.role]="notificationKind() === 'error' ? 'alert' : 'status'">
+    <mat-icon aria-hidden="true">{{ notificationKind() === 'success' ? 'check_circle' : notificationKind() === 'error' ? 'error_outline' : 'info' }}</mat-icon>
+    <span>{{ message }}</span>
+  </div>
+}
+
+@if (!workspaceReady()) {
+  @let auth = authentication();
+  <main class="access-screen">
+    <section class="panel access-panel" aria-labelledby="access-title">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">CH</span>
+        <span><small>COMPARADOR DE</small><strong>HIPOTECAS</strong></span>
+      </div>
+      @if (auth.kind === 'authenticated') {
+        <h1 id="access-title">Tus ofertas</h1>
+        @if (accountError(); as error) {
+          <p class="form-error" role="alert">{{ error }}</p>
+          <div class="access-actions">
+            <button class="button button-primary" type="button" (click)="retryAccountLoad()">Volver a cargar</button>
+            <button class="button button-outline" type="button" [disabled]="signingOut()" (click)="signOut()">Cerrar sesión</button>
+          </div>
+        } @else {
+          <p role="status">Cargando las ofertas de tu cuenta…</p>
+        }
+      } @else {
+        <h1 id="access-title">Accede a tus ofertas</h1>
+        @if (auth.kind === 'loading') {
+          <p role="status">Comprobando tu sesión…</p>
+        } @else {
+          <p>Inicia sesión para acceder a las ofertas de tu cuenta o continúa como invitado para guardar solo en este dispositivo.</p>
+          <div class="access-actions">
+            <button class="button button-primary" type="button" [disabled]="signingIn()" (click)="signInWithGoogle()">
+              {{ signingIn() ? 'Conectando…' : 'Iniciar sesión con Google' }}
+            </button>
+            <button class="button button-outline" type="button" [disabled]="signingIn()" (click)="continueAsGuest()">Continuar como invitado</button>
+          </div>
+          @if (accountError() || auth.kind === 'cancelled' || auth.kind === 'error') {
+            <p class="form-error" role="alert">{{ accountError() || (auth.kind === 'cancelled' || auth.kind === 'error' ? auth.message : '') }}</p>
+          }
+        }
+      }
+    </section>
+  </main>
+} @else {
 <div class="app-frame" [class.sidebar-collapsed]="sidebarCollapsed()">
   <aside class="sidebar">
     <a class="brand" routerLink="/dashboard" aria-label="Inicio">
@@ -65,8 +112,8 @@
     <div class="sidebar-bottom">
       <span class="privacy-dot"></span>
       <div>
-        @if (authentication().kind === 'authenticated' && accountSyncActive()) {
-          <strong>Cuenta sincronizada</strong><small>Caché local por usuario</small>
+        @if (authentication().kind === 'authenticated') {
+          <strong>Sesión iniciada</strong><small>Ofertas de tu cuenta</small>
         } @else {
           <strong>Modo invitado</strong><small>Guardados en este dispositivo</small>
         }
@@ -89,42 +136,25 @@
         }}
       </div>
       <div class="top-actions">
-        <span class="save-status"><i></i>{{ status() }}</span>
-        @if (authentication().kind === 'authenticated') {
-          @if (accountSyncActive()) {
-            <span class="account-label">{{ accountEmail }}</span>
-            <span class="cloud-status" [attr.data-state]="cloudStatus().kind">
-              {{ cloudStatus().message }}
-            </span>
-          } @else {
-            <button class="button button-outline" type="button" (click)="retryAccountSync()">
-              Sincronizar cuenta
-            </button>
-          }
-          <button class="button button-outline account-action" type="button" (click)="signOut()">
+        @let auth = authentication();
+        @if (auth.kind === 'authenticated') {
+          <span class="account-label" [title]="accountName">{{ accountName }}</span>
+          <button class="button button-outline account-action" type="button" [disabled]="saving() || signingOut()" (click)="signOut()">
             Cerrar sesión
           </button>
         } @else {
           <button
             class="button button-outline account-action"
             type="button"
-            [disabled]="authentication().kind === 'loading'"
+            [disabled]="signingIn()"
+            title="Al iniciar sesión se descartan las ofertas de invitado"
             (click)="signInWithGoogle()"
           >
-            @if (authentication().kind === 'loading') {
-              Conectando…
-            } @else {
-              Iniciar con Google
-            }
+            {{ signingIn() ? 'Conectando…' : 'Iniciar sesión' }}
           </button>
-          <button
-            class="button guest-action"
-            type="button"
-            (click)="continueAsGuest()"
-            aria-label="Continuar como invitado"
-          >
-            Continuar como invitado
-          </button>
+          @if (accountError() || auth.kind === 'error' || auth.kind === 'cancelled') {
+            <span class="form-error account-feedback" role="alert">{{ accountError() || (auth.kind === 'error' || auth.kind === 'cancelled' ? auth.message : '') }}</span>
+          }
         }
         <button
           class="icon-button"
@@ -381,6 +411,9 @@
               </button>
             </div>
           </div>
+          @if (scenarioError(); as error) {
+            <p class="form-error" role="alert">{{ error }}</p>
+          }
           <p class="active-scenario-name">{{ activeScenario()?.name }}</p>
         </section>
 
@@ -389,8 +422,12 @@
             [draft]="draft"
             [scenario]="activeScenario()!"
             [editingId]="editingId()"
+            [saveError]="saveError()"
+            [saving]="saving()"
             (saveRequested)="saveMortgage()"
-            (notify)="status.set($event)"
+            (input)="saveError.set('')"
+            (change)="saveError.set('')"
+            (notify)="notify($event)"
           />
 
           <aside class="offer-list panel">
@@ -759,7 +796,11 @@
                         step="0.01"
                         required
                         [(ngModel)]="contractedAmortizationDraft.amount"
-                    /></label>
+                      />
+                      @if (dialogError(); as error) {
+                        <small class="form-error" role="alert">{{ error }}</small>
+                      }
+                    </label>
                     <label class="field"
                       ><span>Aplicar a</span
                       ><select name="contractedAmortizationReduction" [(ngModel)]="contractedAmortizationDraft.reductionType">
@@ -767,7 +808,7 @@
                         <option value="term">Reducir plazo</option>
                       </select></label
                     >
-                    <button class="button button-outline" type="submit">Guardar amortización</button>
+                    <button class="button button-outline" [disabled]="saving()" type="submit">Guardar amortización</button>
                   </form>
                 } @else {
                   <form class="contracted-dialog-form" (ngSubmit)="saveContractedDialog()">
@@ -781,8 +822,12 @@
                         step="0.01"
                         required
                         [(ngModel)]="contractedVerificationAmount"
-                    /></label>
-                    <button class="button button-outline" type="submit">Confirmar ocurrencia</button>
+                      />
+                      @if (dialogError(); as error) {
+                        <small class="form-error" role="alert">{{ error }}</small>
+                      }
+                    </label>
+                    <button class="button button-outline" [disabled]="saving()" type="submit">Confirmar ocurrencia</button>
                   </form>
                 }
               </section>
@@ -1053,6 +1098,7 @@
     </div>
   </main>
 </div>
+}
 
 <ng-template #groupedSelection let-picker="picker">
   @for (group of offerGroups(); track group.mortgage.id) {
@@ -1088,43 +1134,6 @@
     <p class="empty-state">Crea tu primera oferta para comenzar la comparación.</p>
   }
 </ng-template>
-
-@if (reconciliation(); as choice) {
-  <div class="sync-dialog-backdrop">
-    <section
-      class="sync-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="sync-dialog-title"
-    >
-      <p class="eyebrow">SINCRONIZACIÓN DE CUENTA</p>
-      <h2 id="sync-dialog-title">Combinar tus ofertas</h2>
-      <p>
-        Se combinarán {{ choice.guest.length }} ofertas de invitado y
-        {{ choice.account.length }} ofertas de la cuenta. Si un identificador coincide, se conserva
-        la versión más reciente; en caso de empate, prevalece la de la cuenta.
-      </p>
-      <p class="sync-dialog-note">
-        Puedes combinar las ofertas o descartar las de invitado y usar solo tu cuenta.
-        Aplazar conserva los datos sin enviarlos a la nube.
-      </p>
-      <div class="sync-dialog-actions">
-        <button class="button button-primary" type="button" (click)="confirmAccountTransfer()">
-          Combinar y sincronizar
-        </button>
-        <button class="button button-outline" type="button" (click)="deferAccountTransfer()">
-          Decidir más tarde
-        </button>
-        <button class="button button-outline" type="button" (click)="discardGuestOffers()">
-          Descartar invitado y usar mi cuenta
-        </button>
-        <button class="text-link" type="button" (click)="cancelAccountTransfer()">
-          Cancelar inicio y continuar como invitado
-        </button>
-      </div>
-    </section>
-  </div>
-}
 
 <ng-template #selectionRow let-item let-picker="picker" let-base="base">
   <div [class]="picker ? 'picker-item' : 'selection-row'">

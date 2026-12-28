@@ -159,20 +159,9 @@ export class FirebaseAuthService implements OnDestroy {
   }
 
   async signOut(): Promise<void> {
-    if (!this.client) {
-      this.state.set({ kind: 'guest' });
-      this.clearSessionMarker();
-      return;
-    }
-
-    this.state.set({ kind: 'loading' });
-    try {
-      await this.client.signOut();
-      this.clearSessionMarker();
-      this.state.set({ kind: 'guest' });
-    } catch (error) {
-      this.showError(error);
-    }
+    await this.client?.signOut();
+    this.state.set({ kind: 'guest' });
+    localStorage.removeItem(FIREBASE_AUTH_SESSION_KEY);
   }
 
   ngOnDestroy(): void {
@@ -193,15 +182,6 @@ export class FirebaseAuthService implements OnDestroy {
       },
       (error) => this.showError(error),
     );
-    this.redirectResult = client
-      .getRedirectResult()
-      .then((user) => {
-        if (user) this.setAuthenticated(user);
-        else if (this.state().kind === 'loading') this.state.set({ kind: 'guest' });
-      })
-      .catch((error: unknown) => {
-        this.showError(error);
-      });
     return client;
   }
 
@@ -209,7 +189,17 @@ export class FirebaseAuthService implements OnDestroy {
     this.state.set({ kind: 'loading' });
     try {
       initializeFirebaseAppCheck();
-      if (!this.getClient()) this.state.set({ kind: 'guest' });
+      const client = this.getClient();
+      if (!client) {
+        this.state.set({ kind: 'guest' });
+        return;
+      }
+      this.redirectResult = client.getRedirectResult()
+        .then((user) => {
+          if (user) this.setAuthenticated(user);
+          else if (this.state().kind === 'loading') this.state.set({ kind: 'guest' });
+        })
+        .catch((error: unknown) => this.showError(error));
     } catch (error) {
       this.showError(error);
     }
@@ -219,14 +209,6 @@ export class FirebaseAuthService implements OnDestroy {
     try {
       localStorage.setItem(FIREBASE_AUTH_SESSION_KEY, 'true');
       this.state.set({ kind: 'authenticated', user });
-    } catch (error) {
-      this.showError(error);
-    }
-  }
-
-  private clearSessionMarker(): void {
-    try {
-      localStorage.removeItem(FIREBASE_AUTH_SESSION_KEY);
     } catch (error) {
       this.showError(error);
     }

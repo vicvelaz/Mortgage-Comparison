@@ -2,14 +2,14 @@ import { Inject, Injectable, InjectionToken } from '@angular/core';
 import {
   collection,
   doc,
-  getDocs,
+  getDocFromServer,
+  getDocsFromServer,
   getFirestore,
-  onSnapshot,
   query,
   runTransaction,
   where,
-  writeBatch,
   type DocumentData,
+  type DocumentSnapshot,
   type Firestore,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
@@ -149,7 +149,7 @@ function createOperations(uid: string, mortgage: Mortgage, generation: string): 
         years: mortgage.years,
         interestRate: mortgage.interestRate,
         rateType: mortgage.rateType,
-        ...(mortgage.startDate === undefined ? {} : { startDate: mortgage.startDate }),
+        ...(mortgage.startDate ? { startDate: mortgage.startDate } : {}),
         generation,
         updatedAt: mortgage.updatedAt,
       },
@@ -269,152 +269,76 @@ export class FirebaseMortgageRepository {
   constructor(@Inject(FIRESTORE_DATABASE) private readonly firestore: Firestore | null) {}
 
   async list(uid: string): Promise<Mortgage[]> {
-    const mortgages = await getDocs(
+    const mortgages = await getDocsFromServer(
       collection(this.database(), 'users', this.userId(uid), 'mortgages'),
     );
-    return Promise.all(mortgages.docs.map((mortgage) => this.readMortgage(uid, mortgage)));
+    const records = await Promise.all(mortgages.docs.map((mortgage) => this.readCurrentMortgage(uid, mortgage)));
+    return records.filter((mortgage) => mortgage !== null);
   }
 
   async get(uid: string, mortgageId: string): Promise<Mortgage | null> {
     const id = requireId(mortgageId, 'oferta');
-    const mortgages = await getDocs(
-      query(
-        collection(this.database(), 'users', this.userId(uid), 'mortgages'),
-        where('id', '==', id),
-      ),
-    );
-    if (mortgages.empty) return null;
-    if (mortgages.size !== 1) throw new Error(`Identificador de oferta duplicado: ${id}.`);
-    return this.readMortgage(uid, mortgages.docs[0]);
+    const root = await getDocFromServer(doc(this.database(), mortgagePath(this.userId(uid), id)));
+    return this.readCurrentMortgage(uid, root);
   }
 
   async save(uid: string, mortgage: Mortgage): Promise<void> {
-    const userId = this.userId(uid);
-    const candidate = this.validateCandidate(mortgage);
-    const generation = createId();
-    const operations = createOperations(userId, candidate, generation);
-    if (operations.length > MAX_BATCH_WRITES) {
-      throw new Error(
-        'La oferta supera el máximo de documentos admitido por una escritura atómica.',
-      );
-    }
-
-    await this.commit(operations);
-    await this.cleanupStaleGenerations(userId, candidate.id, generation);
+    await this.replace(uid, [mortgage], []);
   }
 
-  async saveIfNewer(uid: string, mortgage: Mortgage): Promise<boolean> {
+  async replace(uid: string, mortgages: Mortgage[], previousIds: string[]): Promise<void> {
     const userId = this.userId(uid);
-    const candidate = this.validateCandidate(mortgage);
-    const generation = createId();
-    const operations = createOperations(userId, candidate, generation);
+    const entries = mortgages.map((mortgage) => ({
+      mortgage: this.validateCandidate(mortgage),
+      generation: createId(),
+    }));
+    const ids = new Set(entries.map(({ mortgage }) => mortgage.id));
+    if (ids.size !== entries.length) throw new Error('La importación contiene ofertas duplicadas.');
+    const deleted = previousIds.map((id) => requireId(id, 'oferta')).filter((id) => !ids.has(id));
+    const operations: WriteOperation[] = [
+      ...entries.flatMap(({ mortgage, generation }) => createOperations(userId, mortgage, generation)),
+      ...deleted.map((id) => ({ path: mortgagePath(userId, id) })),
+    ];
     if (operations.length > MAX_BATCH_WRITES) {
       throw new Error(
-        'La oferta supera el máximo de documentos admitido por una escritura atómica.',
+        'El cambio supera el máximo de documentos admitido por una escritura atómica.',
       );
     }
-
+    if (!operations.length) return;
     const database = this.database();
-    const rootReference = doc(database, mortgagePath(userId, candidate.id));
-    const saved = await runTransaction(database, async (transaction) => {
-      const current = await transaction.get(rootReference);
-      if (current.exists()) {
-        const currentUpdatedAt = current.data()['updatedAt'];
-        if (
-          typeof currentUpdatedAt !== 'string' ||
-          !Number.isFinite(Date.parse(currentUpdatedAt))
-        ) {
-          throw new Error('Fecha de actualización Firestore inválida.');
-        }
-        if (Date.parse(currentUpdatedAt) >= Date.parse(candidate.updatedAt)) return false;
-      }
+    await runTransaction(database, async (transaction) => {
       for (const operation of operations) {
-        if (!operation.data) throw new Error(`Documento Firestore sin datos: ${operation.path}.`);
-        transaction.set(doc(database, operation.path), operation.data);
+        const reference = doc(database, operation.path);
+        if (operation.data !== undefined) {
+          transaction.set(reference, operation.data);
+        } else transaction.delete(reference);
       }
-      return true;
     });
-    if (saved) await this.cleanupStaleGenerations(userId, candidate.id, generation);
-    return saved;
+    await Promise.all([
+      ...entries.map(({ mortgage, generation }) =>
+        this.cleanUp(() => this.cleanupStaleGenerations(userId, mortgage.id, generation)),
+      ),
+      ...deleted.map((id) => this.cleanUp(() => this.cleanupDeletedMortgage(userId, id))),
+    ]);
   }
 
   async delete(uid: string, mortgageId: string): Promise<void> {
     const userId = this.userId(uid);
     const id = requireId(mortgageId, 'oferta');
-    const rootPath = mortgagePath(userId, id);
-    await this.deleteDocumentsIfRootStaysDeleted(userId, id, [
-      { path: rootPath },
-      ...(await this.staleDocuments(userId, id, null)),
-    ]);
-    await this.deleteDocumentsIfRootStaysDeleted(
-      userId,
-      id,
-      await this.staleDocuments(userId, id, null),
-      rootPath,
-      false,
-    );
+    await this.replace(userId, [], [id]);
   }
 
-  async deleteIfOlder(uid: string, mortgageId: string, deletedAt: string): Promise<boolean> {
-    const userId = this.userId(uid);
-    const id = requireId(mortgageId, 'oferta');
-    if (!Number.isFinite(Date.parse(deletedAt))) {
-      throw new Error('Fecha de eliminación Firestore inválida.');
+  private async cleanUp(remove: () => Promise<void>): Promise<void> {
+    try {
+      await remove();
+    } catch (error) {
+      console.error('No se pudieron limpiar generaciones antiguas de Firestore.', error);
     }
-    const database = this.database();
-    const rootPath = mortgagePath(userId, id);
-    const rootReference = doc(database, rootPath);
-    const deleted = await runTransaction(database, async (transaction) => {
-      const current = await transaction.get(rootReference);
-      if (current.exists()) {
-        const currentUpdatedAt = current.data()['updatedAt'];
-        if (
-          typeof currentUpdatedAt !== 'string' ||
-          !Number.isFinite(Date.parse(currentUpdatedAt))
-        ) {
-          throw new Error('Fecha de actualización Firestore inválida.');
-        }
-        if (Date.parse(currentUpdatedAt) >= Date.parse(deletedAt)) return false;
-      }
-      if (current.exists()) transaction.delete(rootReference);
-      return true;
-    });
-    if (deleted) {
-      await this.deleteDocumentsIfRootStaysDeleted(
-        userId,
-        id,
-        await this.staleDocuments(userId, id, null),
-        rootPath,
-        false,
-      );
-    }
-    return deleted;
-  }
-
-  watch(
-    uid: string,
-    onMortgages: (mortgages: Mortgage[]) => void,
-    onError: (error: unknown) => void,
-  ): () => void {
-    const userId = this.userId(uid);
-    let revision = 0;
-    return onSnapshot(
-      collection(this.database(), 'users', userId, 'mortgages'),
-      (snapshot) => {
-        const currentRevision = ++revision;
-        void Promise.all(snapshot.docs.map((mortgage) => this.readMortgage(userId, mortgage)))
-          .then((mortgages) => {
-            if (currentRevision === revision) onMortgages(mortgages);
-          })
-          .catch(onError);
-      },
-      onError,
-    );
   }
 
   private database(): Firestore {
     if (!this.firestore)
-      throw new Error('Firebase no está configurado; la sincronización no está disponible.');
+      throw new Error('Firebase no está configurado.');
     return this.firestore;
   }
 
@@ -434,7 +358,12 @@ export class FirebaseMortgageRepository {
     }
     requireText(mortgage.name, 'oferta.name');
     requireText(mortgage.bank, 'oferta.bank');
-    if (mortgage.startDate !== undefined) requireText(mortgage.startDate, 'oferta.startDate', 32);
+    if (mortgage.startDate !== undefined && mortgage.startDate !== '') {
+      requireText(mortgage.startDate, 'oferta.startDate', 32);
+    }
+    if (mortgage.rateType !== 'fixed' && mortgage.rateType !== 'variable') {
+      throw new Error('Modalidad de oferta Firestore inválida.');
+    }
     if (!Array.isArray(mortgage.scenarios) || mortgage.scenarios.length > MAX_SCENARIOS) {
       throw new Error(`La oferta debe contener como máximo ${MAX_SCENARIOS} escenarios.`);
     }
@@ -493,6 +422,26 @@ export class FirebaseMortgageRepository {
     return mortgage;
   }
 
+  private async readCurrentMortgage(uid: string, root: DocumentSnapshot): Promise<Mortgage | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!root.exists()) return null;
+      const generation = root.get('generation');
+      const result = await this.readMortgage(uid, root).then(
+        (mortgage) => ({ mortgage }),
+        (error: unknown) => ({ error }),
+      );
+      // A concurrent write can remove the old children while they are being read.
+      const current = await getDocFromServer(root.ref);
+      if (current.exists() && current.get('generation') === generation) {
+        if ('error' in result) throw result.error;
+        return result.mortgage;
+      }
+      root = current;
+    }
+    if (!root.exists()) return null;
+    throw new Error(`La oferta ${root.id} cambió durante la lectura. Vuelve a cargarla.`);
+  }
+
   private async readMortgage(
     uid: string,
     document: QueryDocumentSnapshot<DocumentData>,
@@ -517,19 +466,9 @@ export class FirebaseMortgageRepository {
     const generation = requireGeneration(root['generation']);
     const rootPath = mortgagePath(uid, id);
     const database = this.database();
-    const scenarioSnapshots = await getDocs(
-      query(collection(database, rootPath, 'scenarios'), where('generation', '==', generation)),
-    );
-    const trackingSnapshots = await getDocs(
-      query(
-        collection(database, rootPath, 'contractedTracking'),
-        where('generation', '==', generation),
-      ),
-    );
-    const feeSnapshots = await getDocs(
-      query(
-        collection(database, rootPath, 'cancellationFees'),
-        where('generation', '==', generation),
+    const [scenarioSnapshots, trackingSnapshots, feeSnapshots] = await Promise.all(
+      ['scenarios', 'contractedTracking', 'cancellationFees'].map((name) =>
+        getDocsFromServer(query(collection(database, rootPath, name), where('generation', '==', generation))),
       ),
     );
     if (
@@ -563,7 +502,7 @@ export class FirebaseMortgageRepository {
       ) {
         throw new Error(`Esquema de seguimiento contratado Firestore inválido: ${trackingDocument.ref.path}.`);
       }
-      const occurrenceSnapshots = await getDocs(
+      const occurrenceSnapshots = await getDocsFromServer(
         query(
           collection(trackingDocument.ref, 'verifiedAmortizations'),
           where('generation', '==', generation),
@@ -692,8 +631,10 @@ export class FirebaseMortgageRepository {
     const id = requireId(data['id'], 'escenario');
     requireGeneratedId(document, generation, id);
     const index = requireIndex(data['index'], document.ref.path);
-    const bonusSnapshots = await getDocs(collection(document.ref, 'bonuses'));
-    const amortizationSnapshots = await getDocs(collection(document.ref, 'amortizations'));
+    const [bonusSnapshots, amortizationSnapshots] = await Promise.all([
+      getDocsFromServer(collection(document.ref, 'bonuses')),
+      getDocsFromServer(collection(document.ref, 'amortizations')),
+    ]);
     const bonuses = sortByIndex(
       bonusSnapshots.docs,
       (bonus) => {
@@ -841,9 +782,9 @@ export class FirebaseMortgageRepository {
   ): Promise<WriteOperation[]> {
     const database = this.database();
     const rootPath = mortgagePath(uid, mortgageId);
-    const scenarios = await getDocs(collection(database, rootPath, 'scenarios'));
-    const fees = await getDocs(collection(database, rootPath, 'cancellationFees'));
-    const trackingDocuments = await getDocs(collection(database, rootPath, 'contractedTracking'));
+    const scenarios = await getDocsFromServer(collection(database, rootPath, 'scenarios'));
+    const fees = await getDocsFromServer(collection(database, rootPath, 'cancellationFees'));
+    const trackingDocuments = await getDocsFromServer(collection(database, rootPath, 'contractedTracking'));
     const operations: WriteOperation[] = [];
     for (const fee of fees.docs) {
       if (activeGeneration === null || fee.data()['generation'] !== activeGeneration) {
@@ -852,8 +793,8 @@ export class FirebaseMortgageRepository {
     }
     for (const scenario of scenarios.docs) {
       const children = await Promise.all([
-        getDocs(collection(scenario.ref, 'bonuses')),
-        getDocs(collection(scenario.ref, 'amortizations')),
+        getDocsFromServer(collection(scenario.ref, 'bonuses')),
+        getDocsFromServer(collection(scenario.ref, 'amortizations')),
       ]);
       for (const childCollection of children) {
         for (const child of childCollection.docs) {
@@ -867,7 +808,7 @@ export class FirebaseMortgageRepository {
       }
     }
     for (const tracking of trackingDocuments.docs) {
-      const occurrences = await getDocs(collection(tracking.ref, 'verifiedAmortizations'));
+      const occurrences = await getDocsFromServer(collection(tracking.ref, 'verifiedAmortizations'));
       for (const occurrence of occurrences.docs) {
         if (activeGeneration === null || occurrence.data()['generation'] !== activeGeneration) {
           operations.push({ path: occurrence.ref.path });
@@ -898,40 +839,18 @@ export class FirebaseMortgageRepository {
     }
   }
 
-  private async deleteDocumentsIfRootStaysDeleted(
-    uid: string,
-    mortgageId: string,
-    operations: WriteOperation[],
-    rootPath = mortgagePath(uid, mortgageId),
-    deleteRoot = true,
-  ): Promise<void> {
+  private async cleanupDeletedMortgage(uid: string, mortgageId: string): Promise<void> {
     const database = this.database();
-    const rootReference = doc(database, rootPath);
+    const rootReference = doc(database, mortgagePath(uid, mortgageId));
+    const operations = await this.staleDocuments(uid, mortgageId, null);
     for (let offset = 0; offset < operations.length; offset += MAX_BATCH_WRITES) {
       const batch = operations.slice(offset, offset + MAX_BATCH_WRITES);
       await runTransaction(database, async (transaction) => {
         const root = await transaction.get(rootReference);
-        if (root.exists()) {
-          if (!deleteRoot || offset !== 0) return;
-          transaction.delete(rootReference);
-        }
-        for (const operation of batch) {
-          if (operation.path !== rootPath) transaction.delete(doc(database, operation.path));
-        }
+        if (root.exists()) return;
+        for (const operation of batch) transaction.delete(doc(database, operation.path));
       });
     }
   }
 
-  private async commit(operations: WriteOperation[]): Promise<void> {
-    const database = this.database();
-    for (let offset = 0; offset < operations.length; offset += MAX_BATCH_WRITES) {
-      const batch = writeBatch(database);
-      for (const operation of operations.slice(offset, offset + MAX_BATCH_WRITES)) {
-        const reference = doc(database, operation.path);
-        if (operation.data === undefined) batch.delete(reference);
-        else batch.set(reference, operation.data);
-      }
-      await batch.commit();
-    }
-  }
 }

@@ -245,7 +245,7 @@ describe('Firestore security rules', () => {
     const repository = new FirebaseMortgageRepository(database);
     const mortgage = validMortgage();
 
-    await repository.saveIfNewer(uid, mortgage);
+    await repository.save(uid, mortgage);
     expect(await repository.get(uid, mortgage.id)).toEqual(mortgage);
 
     const originalRoot = await getDoc(doc(database, `users/${uid}/mortgages/${mortgage.id}`));
@@ -288,6 +288,18 @@ describe('Firestore security rules', () => {
         amount: 1000,
         month: 12,
         frequencyMonths: 12,
+        endMonth: 48,
+        calculationMode: 'effort',
+      },
+      {
+        id: 'single-1',
+        name: 'Extra puntual',
+        active: true,
+        type: 'single',
+        reductionType: 'payment',
+        amount: 500,
+        month: 6,
+        calculationMode: 'fixed',
       },
     ];
     mortgage.contractedTracking = {
@@ -300,7 +312,7 @@ describe('Firestore security rules', () => {
       ],
     };
 
-    await repository.saveIfNewer(uid, mortgage);
+    await repository.save(uid, mortgage);
     expect(await repository.get(uid, mortgage.id)).toEqual(mortgage);
 
     const updated = {
@@ -346,32 +358,17 @@ describe('Firestore security rules', () => {
     });
   }, 30000);
 
-  it('applies updatedAt conflicts atomically to account writes and tombstones', async () => {
-    const uid = 'repository-conflicts';
+  it('replaces the account offers and omits a cleared optional start date', async () => {
+    const uid = 'repository-import';
     const repository = new FirebaseMortgageRepository(modularDatabase(uid));
-    const newer = {
-      ...validMortgage('conflict-mortgage'),
-      updatedAt: '2026-01-03T10:00:00.000Z',
-    };
-    const older = {
-      ...newer,
-      name: 'Versión antigua',
-      updatedAt: '2026-01-02T10:00:00.000Z',
-    };
-
-    await expect(repository.saveIfNewer(uid, newer)).resolves.toBe(true);
-    await expect(repository.saveIfNewer(uid, older)).resolves.toBe(false);
-    expect(await repository.get(uid, newer.id)).toMatchObject({ name: newer.name });
-    await expect(repository.deleteIfOlder(uid, newer.id, '2026-01-02T10:00:00.000Z')).resolves.toBe(
-      false,
-    );
-    await expect(repository.deleteIfOlder(uid, newer.id, '2026-01-04T10:00:00.000Z')).resolves.toBe(
-      true,
-    );
-    expect(await repository.get(uid, newer.id)).toBeNull();
+    const previous = validMortgage('previous');
+    const imported = validMortgage('imported');
+    await repository.save(uid, previous);
+    await repository.replace(uid, [{ ...imported, startDate: '' }], [previous.id]);
+    expect(await repository.list(uid)).toEqual([imported]);
   }, 30000);
 
-  it('delivers an atomic generation update between two clients', async () => {
+  it('loads the confirmed generation from a second client', async () => {
     const uid = 'two-client-owner';
     const writer = new FirebaseMortgageRepository(modularDatabase(uid));
     const readerDatabase = environment.authenticatedContext(uid).firestore()._delegate;
@@ -379,33 +376,10 @@ describe('Firestore security rules', () => {
     const initial = validMortgage('shared-mortgage');
     await writer.save(uid, initial);
 
-    let resolveUpdate!: (mortgages: Mortgage[]) => void;
-    let rejectUpdate!: (error: unknown) => void;
-    const updateReceived = new Promise<Mortgage[]>((resolve, reject) => {
-      resolveUpdate = resolve;
-      rejectUpdate = reject;
-    });
-    const stop = reader.watch(
-      uid,
-      (mortgages) => {
-        if (mortgages[0]?.name === 'Oferta actualizada desde otro cliente') {
-          resolveUpdate(mortgages);
-        }
-      },
-      rejectUpdate,
-    );
-    try {
-      await writer.save(uid, {
-        ...initial,
-        name: 'Oferta actualizada desde otro cliente',
-        updatedAt: '2026-01-02T10:00:00.000Z',
-      });
-      await expect(updateReceived).resolves.toMatchObject([
-        { name: 'Oferta actualizada desde otro cliente' },
-      ]);
-    } finally {
-      stop();
-    }
+    expect(await reader.list(uid)).toEqual([initial]);
+    const updated = { ...initial, name: 'Oferta actualizada desde otro cliente' };
+    await writer.save(uid, updated);
+    expect(await reader.list(uid)).toEqual([updated]);
   }, 30000);
 
   it('writes the configured maximum as one atomic batch and rejects values above it', async () => {
@@ -446,7 +420,7 @@ describe('Firestore security rules', () => {
       })),
     };
 
-    await repository.saveIfNewer(uid, mortgage);
+    await repository.save(uid, mortgage);
     expect((await repository.get(uid, mortgage.id))?.scenarios).toHaveLength(8);
     await expect(
       repository.save(uid, {

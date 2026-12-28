@@ -27,6 +27,7 @@ import type {
 } from '../../../domain/mortgage/mortgage.model';
 import {
   ScenarioValidationOptions,
+  mortgageFieldErrors,
   validateAmortization,
   validateBonus,
   validateCancellationFees,
@@ -52,11 +53,31 @@ export class MortgageFormComponent implements OnChanges {
   @Input({ required: true }) draft!: Mortgage;
   @Input({ required: true }) scenario!: Scenario;
   @Input() editingId: string | null = null;
+  @Input() saveError = '';
+  @Input() saving = false;
   @Output() saveRequested = new EventEmitter<void>();
   @Output() notify = new EventEmitter<string>();
 
   contractScenarioIdDraft = '';
   contractDatesDraft = { signingDate: '', firstPaymentDate: '' };
+  submitted = false;
+  errors: Partial<Record<'contract' | 'fee' | 'bonus' | 'interval' | 'budget' | 'amortization', string>> = {};
+
+  get fieldErrors() {
+    return this.submitted ? mortgageFieldErrors(this.draft) : {};
+  }
+
+  submit(terms: HTMLDetailsElement): void {
+    this.submitted = true;
+    const invalidFields = Object.keys(this.fieldErrors);
+    if (invalidFields.length) {
+      terms.open = true;
+      terms.querySelector<HTMLInputElement>(
+        invalidFields.map((field) => `input[name="${field}"]`).join(','),
+      )?.focus();
+    }
+    this.saveRequested.emit();
+  }
   bonusDraft: {
     name: string;
     interestReduction: number;
@@ -92,6 +113,10 @@ export class MortgageFormComponent implements OnChanges {
   private draftCache: { snapshot: string; result: MortgageResult | null } | null = null;
 
   ngOnChanges(changes: SimpleChanges = {}): void {
+    if (changes['draft']) {
+      this.submitted = false;
+      this.errors = {};
+    }
     const tracking = this.draft?.contractedTracking;
     this.contractScenarioIdDraft = tracking?.scenarioId ?? this.scenario?.id ?? '';
     this.contractDatesDraft = {
@@ -110,17 +135,18 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   markScenarioAsContracted(): void {
+    this.errors.contract = '';
     const { signingDate, firstPaymentDate } = this.contractDatesDraft;
     if (!this.draft.scenarios.some((item) => item.id === this.contractScenarioIdDraft)) {
-      this.notify.emit('Selecciona un escenario válido para el seguimiento.');
+      this.errors.contract = 'Selecciona un escenario válido para el seguimiento.';
       return;
     }
     if (!signingDate || !firstPaymentDate) {
-      this.notify.emit('Indica la fecha de firma y la fecha de la primera cuota.');
+      this.errors.contract = 'Indica la fecha de firma y la fecha de la primera cuota.';
       return;
     }
     if (firstPaymentDate < signingDate) {
-      this.notify.emit('La fecha de la primera cuota no puede ser anterior a la fecha de firma.');
+      this.errors.contract = 'La fecha de la primera cuota no puede ser anterior a la fecha de firma.';
       return;
     }
     this.draft.contractedTracking = {
@@ -165,9 +191,10 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   addBonusInterval(): void {
+    this.errors.interval = '';
     if (this.bonusIntervalsDraft.length === 0) {
       if (this.bonusDraft.endMonth === null) {
-        this.notify.emit('Indica un mes final antes de añadir otro intervalo.');
+        this.errors.interval = 'Indica un mes final antes de añadir otro intervalo.';
         return;
       }
       this.bonusIntervalsDraft = [
@@ -178,7 +205,7 @@ export class MortgageFormComponent implements OnChanges {
     }
     const lastInterval = this.bonusIntervalsDraft[this.bonusIntervalsDraft.length - 1];
     if (lastInterval.endMonth === null) {
-      this.notify.emit('Indica un mes final en el último intervalo antes de añadir otro.');
+      this.errors.interval = 'Indica un mes final en el último intervalo antes de añadir otro.';
       return;
     }
     this.bonusIntervalsDraft = [
@@ -248,6 +275,7 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   addFeeTier(): void {
+    this.errors.fee = '';
     const { type, fromMonth, toMonth, percent } = this.feeDraft;
     const fees = this.draft.cancellationFees;
     const candidate: CancellationFees = {
@@ -256,7 +284,7 @@ export class MortgageFormComponent implements OnChanges {
     };
     const error = validateCancellationFees(candidate);
     if (error) {
-      this.notify.emit(error);
+      this.errors.fee = error;
       return;
     }
     this.draft.cancellationFees = candidate;
@@ -295,6 +323,8 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   addBonus(): void {
+    this.errors.bonus = '';
+    this.errors.interval = '';
     const bonus = this.bonusDraft;
     const intervals =
       this.bonusIntervalsDraft.length > 0
@@ -316,7 +346,7 @@ export class MortgageFormComponent implements OnChanges {
       prorateCost: bonus.prorateCost ?? true,
     });
     if (error) {
-      this.notify.emit(error);
+      this.errors.bonus = error;
       return;
     }
     const candidate: Scenario = {
@@ -332,7 +362,7 @@ export class MortgageFormComponent implements OnChanges {
             this.bonusValue(bonus, intervals, createId(), true),
           ],
     };
-    if (!this.updateScenario(candidate)) return;
+    if (!this.updateScenario('bonus', candidate)) return;
     this.resetBonusDraft();
   }
 
@@ -362,14 +392,14 @@ export class MortgageFormComponent implements OnChanges {
 
   removeBonus(id: string): void {
     if (this.editingBonusId === id) this.resetBonusDraft();
-    this.updateScenario({
+    this.updateScenario('bonus', {
       ...this.scenario,
       bonuses: this.scenario.bonuses.filter((bonus) => bonus.id !== id),
     });
   }
 
   setBonusActive(id: string, active: boolean): void {
-    this.updateScenario({
+    this.updateScenario('bonus', {
       ...this.scenario,
       bonuses: this.scenario.bonuses.map((bonus) =>
         bonus.id === id ? { ...bonus, active } : bonus,
@@ -398,6 +428,8 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   private resetBonusDraft(): void {
+    this.errors.bonus = '';
+    this.errors.interval = '';
     this.editingBonusId = null;
     this.bonusDraft = {
       name: '',
@@ -421,7 +453,7 @@ export class MortgageFormComponent implements OnChanges {
         ? { monthlyBudget: { amount: 1000, startMonth: 1 } }
         : { monthlyBudget: undefined }),
     };
-    if (!this.updateScenario(candidate, { messageContext: 'scenario-change' })) {
+    if (!this.updateScenario('budget', candidate, { messageContext: 'scenario-change' })) {
       input.checked = wasEnabled;
     }
   }
@@ -442,11 +474,13 @@ export class MortgageFormComponent implements OnChanges {
       else monthlyBudget.endMonth = Number.isFinite(value) ? value : 0;
     }
     const candidate = { ...this.scenario, monthlyBudget };
-    if (validateMonthlyBudget(monthlyBudget)) {
+    const error = validateMonthlyBudget(monthlyBudget);
+    if (error) {
+      this.errors.budget = error;
       this.replaceScenario(candidate);
       return;
     }
-    if (!this.updateScenario(candidate, { messageContext: 'scenario-change' })) {
+    if (!this.updateScenario('budget', candidate, { messageContext: 'scenario-change' })) {
       input.value = previousValue;
     }
   }
@@ -456,7 +490,7 @@ export class MortgageFormComponent implements OnChanges {
     const mode = event.currentTarget.value;
     if (mode !== 'reduceInstallment' && mode !== 'reduceTerm') return;
     const previousMode = this.scenario.mode;
-    if (!this.updateScenario({ ...this.scenario, mode }, { messageContext: 'scenario-change' })) {
+    if (!this.updateScenario('budget', { ...this.scenario, mode }, { messageContext: 'scenario-change' })) {
       event.currentTarget.value = previousMode;
     }
   }
@@ -466,11 +500,11 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   fillTotalCancellation(): void {
+    this.errors.amortization = '';
     const amount = this.maxAmortizableAmount();
     if (amount <= 0) {
-      this.notify.emit(
-        `La hipoteca ya está cancelada o termina antes del mes ${this.amortizationDraft.month}.`,
-      );
+      this.errors.amortization =
+        `La hipoteca ya está cancelada o termina antes del mes ${this.amortizationDraft.month}.`;
       return;
     }
     this.amortizationDraft.type = 'single';
@@ -479,10 +513,11 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   addAmortization(): void {
+    this.errors.amortization = '';
     const item = this.amortizationDraft;
     const error = validateAmortization(item);
     if (error) {
-      this.notify.emit(error);
+      this.errors.amortization = error;
       return;
     }
     const added: Amortization = {
@@ -499,7 +534,7 @@ export class MortgageFormComponent implements OnChanges {
       ...this.scenario,
       amortizations: [...this.scenario.amortizations, added],
     };
-    if (!this.updateScenario(candidate, { changedAmortizationId: added.id })) return;
+    if (!this.updateScenario('amortization', candidate, { changedAmortizationId: added.id })) return;
     if (item.month > this.draft.years * 12) {
       this.notify.emit(
         `La amortización cae en el mes ${item.month}, fuera del plazo de la hipoteca; no tendrá efecto.`,
@@ -509,7 +544,7 @@ export class MortgageFormComponent implements OnChanges {
   }
 
   removeAmortization(id: string): void {
-    this.updateScenario({
+    this.updateScenario('amortization', {
       ...this.scenario,
       amortizations: this.scenario.amortizations.filter((item) => item.id !== id),
     });
@@ -522,16 +557,17 @@ export class MortgageFormComponent implements OnChanges {
         item.id === id ? { ...item, active } : item,
       ),
     };
-    this.updateScenario(candidate, active ? { changedAmortizationId: id } : {});
+    this.updateScenario('amortization', candidate, active ? { changedAmortizationId: id } : {});
   }
 
   private updateScenario(
+    section: 'bonus' | 'budget' | 'amortization',
     candidate: Scenario,
     options: ScenarioValidationOptions = {},
   ): boolean {
     const error = validateScenario(this.draft, candidate, options);
+    this.errors[section] = error ?? '';
     if (error) {
-      this.notify.emit(error);
       return false;
     }
     this.draft.scenarios = this.draft.scenarios.map((scenario) =>

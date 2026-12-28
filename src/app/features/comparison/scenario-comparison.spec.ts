@@ -59,6 +59,7 @@ describe('scenario comparison', () => {
 
   it('groups variants under their base offer without changing comparison selection', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     const offer = mortgage('one', 25, [scenario('base', 'Base'), scenario('other', 'Otra')]);
     workspace.mortgages.set([offer]);
@@ -73,6 +74,7 @@ describe('scenario comparison', () => {
 
   it('keeps unsaved edits when selecting a portfolio variant', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     const offer = mortgage('one', 25, [scenario('base', 'Base'), scenario('other', 'Otra')]);
     workspace.mortgages.set([offer]);
@@ -91,6 +93,7 @@ describe('scenario comparison', () => {
 
   it('renders collapsed variant groups in summary and comparison without clearing selection', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([
       mortgage('one', 25, [scenario('base', 'Base'), scenario('other', 'Otra')]),
@@ -119,6 +122,7 @@ describe('scenario comparison', () => {
 
   it('keeps draft variants selectable and exposes independent collapsible form sections', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.openNewMortgage();
     workspace.createScenario();
@@ -157,6 +161,7 @@ describe('scenario comparison', () => {
     ]);
     const offer = mortgage('one', 25, [base, amortized]);
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([offer]);
     workspace.selectedIds.set([
@@ -187,6 +192,7 @@ describe('scenario comparison', () => {
   it('does not show the capital or term warning for scenarios of the same mortgage', () => {
     const offer = mortgage('one', 25, [scenario('base', 'Base'), scenario('other', 'Otra')]);
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([offer]);
     workspace.selectedIds.set([JSON.stringify(['one', 'base']), JSON.stringify(['one', 'other'])]);
@@ -245,6 +251,7 @@ describe('scenario comparison', () => {
     const paidMortgage = mortgage('paid', 1, [scenario('paid-base', 'Cancelada')], 10000);
     paidMortgage.interestRate = 0;
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([unpaidMortgage, paidMortgage]);
     const unpaidResult = calculateMortgage(unpaidMortgage, unpaidMortgage.scenarios[0]);

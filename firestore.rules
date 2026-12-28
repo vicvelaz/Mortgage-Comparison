@@ -125,7 +125,8 @@ service cloud.firestore {
           'id', 'generation', 'index', 'name', 'active', 'type', 'reductionType', 'amount', 'month'
         ])
         && data.keys().hasOnly([
-          'id', 'generation', 'index', 'name', 'active', 'type', 'reductionType', 'amount', 'month', 'frequencyMonths'
+          'id', 'generation', 'index', 'name', 'active', 'type', 'reductionType', 'amount', 'month',
+          'frequencyMonths', 'endMonth', 'calculationMode'
         ])
         && validText(data.id, 128)
         && validText(data.generation, 128)
@@ -148,8 +149,8 @@ service cloud.firestore {
             && data.endMonth >= data.month
             && data.endMonth <= 600))
         && (!('calculationMode' in data)
-          || (data.type == 'recurring'
-            && (data.calculationMode == 'fixed' || data.calculationMode == 'effort')))
+          || data.calculationMode == 'fixed'
+          || (data.type == 'recurring' && data.calculationMode == 'effort'))
         && (data.type != 'recurring' || 'frequencyMonths' in data);
     }
 

@@ -1,4 +1,4 @@
-<form class="panel mortgage-editor" (ngSubmit)="saveRequested.emit()">
+<form class="panel mortgage-editor" (ngSubmit)="submit(terms)">
   <div class="panel-heading editor-heading">
     <div>
       <p class="eyebrow">{{ editingId ? 'EDITAR ESCENARIO' : 'NUEVO ESCENARIO' }}</p>
@@ -6,21 +6,30 @@
     </div>
     <span class="draft-tag">{{ rateTypeLabel(draft.rateType) }}</span>
   </div>
-  <details class="editor-section" open>
+  <details #terms class="editor-section" open>
     <summary>
       Condiciones de la oferta <span>{{ currency(draft.amount) }} · {{ draft.years }} años</span>
     </summary>
+    @let invalid = fieldErrors;
     <div class="form-grid">
       <label class="field field-wide"
-        ><span>Nombre de la oferta</span
+        ><span id="offer-name-label">Nombre de la oferta</span
         ><input name="name" [(ngModel)]="draft.name" placeholder="Ej. Fija bonificada" required
-      /></label>
+          [attr.aria-invalid]="invalid.name ? 'true' : null"
+          aria-labelledby="offer-name-label"
+          [attr.aria-describedby]="invalid.name ? 'offer-name-error' : null" />
+        @if (invalid.name; as error) { <small class="form-error" id="offer-name-error">{{ error }}</small> }
+      </label>
       <label class="field"
-        ><span>Entidad financiera</span
+        ><span id="offer-bank-label">Entidad financiera</span
         ><input name="bank" [(ngModel)]="draft.bank" placeholder="Ej. Banco Central" required
-      /></label>
+          [attr.aria-invalid]="invalid.bank ? 'true' : null"
+          aria-labelledby="offer-bank-label"
+          [attr.aria-describedby]="invalid.bank ? 'offer-bank-error' : null" />
+        @if (invalid.bank; as error) { <small class="form-error" id="offer-bank-error">{{ error }}</small> }
+      </label>
       <label class="field"
-        ><span>Tipo de interés anual (%)</span
+        ><span id="offer-rate-label">Tipo de interés anual (%)</span
         ><input
           name="interestRate"
           type="number"
@@ -29,9 +38,13 @@
           [(ngModel)]="draft.interestRate"
           [attr.disabled]="draft.contractedTracking ? '' : null"
           required
-      /></label>
+          [attr.aria-invalid]="invalid.interestRate ? 'true' : null"
+          aria-labelledby="offer-rate-label"
+          [attr.aria-describedby]="invalid.interestRate ? 'offer-rate-error' : null" />
+        @if (invalid.interestRate; as error) { <small class="form-error" id="offer-rate-error">{{ error }}</small> }
+      </label>
       <label class="field"
-        ><span>Capital solicitado</span>
+        ><span id="offer-amount-label">Capital solicitado</span>
         <div class="input-suffix">
           <input
             name="amount"
@@ -41,11 +54,15 @@
             [(ngModel)]="draft.amount"
             [attr.disabled]="draft.contractedTracking ? '' : null"
             required
-          /><span>€</span>
-        </div></label
-      >
+            [attr.aria-invalid]="invalid.amount ? 'true' : null"
+            aria-labelledby="offer-amount-label offer-amount-unit"
+            [attr.aria-describedby]="invalid.amount ? 'offer-amount-error' : null"
+          /><span id="offer-amount-unit">€</span>
+        </div>
+        @if (invalid.amount; as error) { <small class="form-error" id="offer-amount-error">{{ error }}</small> }
+      </label>
       <label class="field"
-        ><span>Plazo</span>
+        ><span id="offer-term-label">Plazo</span>
         <div class="input-suffix">
           <input
             name="years"
@@ -56,9 +73,13 @@
             [(ngModel)]="draft.years"
             [attr.disabled]="draft.contractedTracking ? '' : null"
             required
-          /><span>años</span>
-        </div></label
-      >
+            [attr.aria-invalid]="invalid.years ? 'true' : null"
+            aria-labelledby="offer-term-label offer-term-unit"
+            [attr.aria-describedby]="invalid.years ? 'offer-term-error' : null"
+          /><span id="offer-term-unit">años</span>
+        </div>
+        @if (invalid.years; as error) { <small class="form-error" id="offer-term-error">{{ error }}</small> }
+      </label>
       <label class="field"
         ><span>Modalidad</span
         ><select
@@ -139,15 +160,16 @@
         /></label>
       </div>
       <button
-        class="icon-button"
+        class="button button-outline contract-action"
         type="button"
         (click)="markScenarioAsContracted()"
         aria-label="Marcar como hipoteca contratada"
         title="Marcar como hipoteca contratada"
       >
-        <mat-icon>task_alt</mat-icon>
+        <mat-icon aria-hidden="true">task_alt</mat-icon>
         Marcar como contratada
       </button>
+      @if (errors.contract; as error) { <p class="form-error" role="alert">{{ error }}</p> }
     }
   </details>
   <details class="editor-section">
@@ -219,6 +241,7 @@
         <option value="reduceTerm">Reducir plazo</option>
       </select>
     </label>
+    @if (errors.budget; as error) { <p class="form-error" role="alert">{{ error }}</p> }
     <p class="field-hint">
       Reducir cuota recalcula el pago mensual y mantiene el plazo. Reducir plazo mantiene la cuota
       ordinaria y termina antes. Si cambia el tipo de interés, la cuota se recalcula en ambos modos.
@@ -330,6 +353,7 @@
         <mat-icon>add</mat-icon>
       </button>
     </div>
+    @if (errors.fee; as error) { <p class="form-error" role="alert">{{ error }}</p> }
     <button
       class="icon-button"
       type="button"
@@ -538,6 +562,8 @@
         </button>
       }
     </div>
+    @if (errors.interval; as error) { <p class="form-error" role="alert">{{ error }}</p> }
+    @if (errors.bonus; as error) { <p class="form-error" role="alert">{{ error }}</p> }
   </details>
   <details class="editor-section">
     <summary class="subsection-heading">
@@ -662,7 +688,11 @@
         <mat-icon>add</mat-icon>
       </button>
     </div>
+    @if (errors.amortization; as error) { <p class="form-error" role="alert">{{ error }}</p> }
   </details>
+  @if (submitted && saveError && !invalid.name && !invalid.bank && !invalid.interestRate && !invalid.amount && !invalid.years) {
+    <p class="form-error" role="alert">{{ saveError }}</p>
+  }
   <div class="editor-footer">
     <p>
       El ahorro neto compara el coste total con y sin amortizaciones e incluye comisiones y
@@ -674,6 +704,7 @@
     <button
       class="icon-button primary-icon"
       type="submit"
+      [disabled]="saving"
       aria-label="Guardar oferta"
       title="Guardar oferta"
     >

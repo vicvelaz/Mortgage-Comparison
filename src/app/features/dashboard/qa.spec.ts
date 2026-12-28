@@ -65,6 +65,7 @@ function calculateMortgage(
 
 function createWorkspace(): Workspace {
   const fixture = TestBed.createComponent(Workspace);
+  fixture.componentInstance.continueAsGuest();
   return fixture.componentInstance;
 }
 
@@ -84,7 +85,7 @@ describe('QA: validación de ofertas en Workspace', () => {
       workspace.saveMortgage();
 
       expect(workspace.mortgages()).toEqual([]);
-      expect(workspace.status()).toBe('Indica un tipo de interés igual o superior a 0.');
+      expect(workspace.saveError()).toBe('Indica un tipo de interés igual o superior a 0.');
     });
 
     it('acepta un tipo explícito de 0 %', () => {
@@ -105,7 +106,7 @@ describe('QA: validación de ofertas en Workspace', () => {
       workspace.saveMortgage();
 
       expect(workspace.mortgages()).toEqual([]);
-      expect(workspace.status()).toBe('Indica un tipo de interés igual o superior a 0.');
+      expect(workspace.saveError()).toBe('Indica un tipo de interés igual o superior a 0.');
     });
   });
 
@@ -117,13 +118,11 @@ describe('QA: validación de ofertas en Workspace', () => {
       workspace.saveMortgage();
 
       expect(workspace.mortgages()).toEqual([]);
-      expect(workspace.status()).toContain('entre 1 y 50 años');
+      expect(workspace.saveError()).toContain('entre 1 y 50 años');
     });
 
     it('rechaza una bonificación con fin anterior al inicio y muestra un error', () => {
       const form = new MortgageFormComponent();
-      const messages: string[] = [];
-      form.notify.subscribe((message: string) => messages.push(message));
       form.draft = offer();
       form.scenario = form.draft.scenarios[0];
       form.bonusDraft = {
@@ -137,8 +136,7 @@ describe('QA: validación de ofertas en Workspace', () => {
       form.addBonus();
 
       expect(form.scenario.bonuses).toEqual([]);
-      expect(messages).toHaveLength(1);
-      expect(messages[0]).toContain('Seguro');
+      expect(form.errors.bonus).toContain('Seguro');
     });
 
     it('acepta una bonificación sin mes final (hasta el final)', () => {
@@ -161,8 +159,6 @@ describe('QA: validación de ofertas en Workspace', () => {
 
     it('rechaza una amortización que cae fuera del plazo', () => {
       const form = new MortgageFormComponent();
-      const messages: string[] = [];
-      form.notify.subscribe((message: string) => messages.push(message));
       form.draft = offer({ years: 25 });
       form.scenario = form.draft.scenarios[0];
       form.amortizationDraft = {
@@ -177,13 +173,11 @@ describe('QA: validación de ofertas en Workspace', () => {
       form.addAmortization();
 
       expect(form.scenario.amortizations).toHaveLength(0);
-      expect(messages).toEqual(['La hipoteca ya está cancelada o termina antes del mes 400.']);
+      expect(form.errors.amortization).toBe('La hipoteca ya está cancelada o termina antes del mes 400.');
     });
 
     it('muestra un error al añadir una amortización inválida', () => {
       const form = new MortgageFormComponent();
-      const messages: string[] = [];
-      form.notify.subscribe((message: string) => messages.push(message));
       form.draft = offer();
       form.scenario = form.draft.scenarios[0];
       form.amortizationDraft = {
@@ -198,7 +192,7 @@ describe('QA: validación de ofertas en Workspace', () => {
       form.addAmortization();
 
       expect(form.scenario.amortizations).toEqual([]);
-      expect(messages).toHaveLength(1);
+      expect(form.errors.amortization).toBeTruthy();
     });
   });
 });
@@ -216,6 +210,7 @@ describe('QA: comparador de ofertas no comparables (F3)', () => {
 
   it('avisa cuando las ofertas seleccionadas tienen distinto capital y señala la mejor por cada 100 €', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([lowAmount, highAmount]);
     workspace.selectedIds.set([JSON.stringify(['a', 'a-base']), JSON.stringify(['b', 'b-base'])]);
@@ -228,6 +223,7 @@ describe('QA: comparador de ofertas no comparables (F3)', () => {
 
   it('no muestra aviso con ofertas de igual capital y plazo', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([
       lowAmount,
@@ -277,6 +273,7 @@ describe('QA: revalidación en cadena de cantidades mensuales', () => {
 
   it('rejects enabling a budget that invalidates a month-100 cancellation and unchecks the control', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     const mortgage = addCancellationAtMonth100(offer());
     workspace.draft = mortgage;
@@ -293,13 +290,14 @@ describe('QA: revalidación en cadena de cantidades mensuales', () => {
 
     expect(workspace.activeScenario()?.monthlyBudget).toBeUndefined();
     expect(enabled.checked).toBe(false);
-    expect(workspace.status()).toContain(
+    expect(fixture.nativeElement.querySelector('.mortgage-editor .form-error')?.textContent).toContain(
       'Este cambio dejaría la amortización del mes 100 por encima del capital restante',
     );
   });
 
   it('rejects a monthly amount that invalidates a cancellation and restores the input value', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     const mortgage = addCancellationAtMonth100(offer());
     mortgage.scenarios[0].monthlyBudget = { amount: 1, startMonth: 1 };
@@ -317,7 +315,8 @@ describe('QA: revalidación en cadena de cantidades mensuales', () => {
 
     expect(workspace.activeScenario()?.monthlyBudget?.amount).toBe(1);
     expect(amount.value).toBe('1');
-    expect(workspace.status()).toContain('Este cambio dejaría la amortización del mes 100');
+    expect(fixture.nativeElement.querySelector('.mortgage-editor .form-error')?.textContent)
+      .toContain('Este cambio dejaría la amortización del mes 100');
   });
 
   it('rejects a mode change that invalidates a cancellation and restores the select', () => {
@@ -375,6 +374,7 @@ describe('QA: revalidación en cadena de cantidades mensuales', () => {
       ],
     };
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.draft = mortgage;
     workspace.selectedScenarioId.set(mortgage.scenarios[0].id);
@@ -390,11 +390,13 @@ describe('QA: revalidación en cadena de cantidades mensuales', () => {
 
     expect(workspace.activeScenario()?.mode).toBe(initialScenario.mode);
     expect(mode.value).toBe(initialScenario.mode);
-    expect(workspace.status()).toContain('Este cambio dejaría la amortización del mes 100');
+    expect(fixture.nativeElement.querySelector('.mortgage-editor .form-error')?.textContent)
+      .toContain('Este cambio dejaría la amortización del mes 100');
   });
 
   it('allows a temporarily empty monthly amount and accepts a valid replacement', () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     const mortgage = offer();
     mortgage.scenarios[0].monthlyBudget = { amount: 1000, startMonth: 1 };
@@ -426,7 +428,7 @@ describe('QA: revalidación en cadena de cantidades mensuales', () => {
     workspace.saveMortgage();
 
     expect(workspace.mortgages()).toEqual([]);
-    expect(workspace.status()).toContain('debe ser un número mayor que 0');
+    expect(workspace.saveError()).toContain('debe ser un número mayor que 0');
   });
 });
 
@@ -545,6 +547,7 @@ describe('QA: gestión de escenarios', () => {
 
   it('edita la cantidad mensual y el modo del escenario', async () => {
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.openNewMortgage();
     fixture.detectChanges();
@@ -618,6 +621,7 @@ describe('QA: gestión de escenarios', () => {
       ],
     });
     const fixture = TestBed.createComponent(Workspace);
+    fixture.componentInstance.continueAsGuest();
     const workspace = fixture.componentInstance;
     workspace.mortgages.set([mortgage]);
     workspace.editMortgage(mortgage, 'base');
@@ -688,7 +692,7 @@ describe('QA: gestión de escenarios', () => {
     vi.stubGlobal('prompt', () => '   ');
     workspace.renameScenario();
     expect(workspace.activeScenario()?.name).toBe('Plan alternativo');
-    expect(workspace.status()).toContain('no puede estar vacío');
+    expect(workspace.scenarioError()).toContain('no puede estar vacío');
   });
 
   it('pide confirmación al eliminar y protege el último escenario', () => {
@@ -709,7 +713,7 @@ describe('QA: gestión de escenarios', () => {
     expect(workspace.selectedScenarioId()).toBe('second');
     workspace.deleteScenario();
     expect(workspace.draft.scenarios).toHaveLength(1);
-    expect(workspace.status()).toContain('al menos un escenario');
+    expect(workspace.scenarioError()).toContain('al menos un escenario');
   });
 });
 

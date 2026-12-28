@@ -60,7 +60,7 @@ To build locally for GitHub Pages, use:
 npx ng build --base-href=/Mortgage-Comparison/
 ```
 
-To connect the optional Google sign-in and Firestore sync, create a Firebase
+To enable Google sign-in and account storage in Firestore, create a Firebase
 project and configure its public web settings and App Check site key in
 [`src/app/core/firebase/firebase-config.ts`](src/app/core/firebase/firebase-config.ts).
 The full developer setup, including authorized domains, Firestore rules, tests,
